@@ -577,35 +577,42 @@ def state_totals(first_df, state_df, code):
         "Driver Pay": driverpay, "Profit": profit, "Margin %": round(margin, 1),
     }
 
-# Agreed-rate rules that come straight from the First report (no price file
-# needed). Alaska cross-border: First pays $42.50 per trip but the agreed
-# rate is $45.00, so every $42.50 trip is underpaid by $2.50 and First owes
-# (number of $42.50 trips) x $2.50.
+# Alaska contract-price rules. Each tuple is (official price, First paid price).
+# Counts are calculated from First NET PAY, while the official report defines the
+# contract-price mapping: 81 + 6 + 23 + 6 = 116 short-paid trips.
 UNDERPAY_RULES = {
-    "AK": {"paid": 42.50, "agreed": 45.00},
+    "AK": [(45.00, 42.50), (50.00, 47.50), (85.00, 82.50), (147.00, 144.50)],
 }
 
 
 def underpay_analysis(first_df, code):
-    """For states with an agreed-rate rule, count trips paid at the underpaid
-    rate and compute what First still owes."""
-    rule = UNDERPAY_RULES.get(code)
-    if not rule:
+    """Calculate every configured price band, not only the $45/$42.50 band."""
+    rules = UNDERPAY_RULES.get(code)
+    if not rules:
         return None
-    f = first_df[first_df["state"] == code]
-    if not len(f):
+    f = first_df[first_df["state"] == code].copy()
+    if f.empty:
         return None
-    paid, agreed = rule["paid"], rule["agreed"]
-    per = round(agreed - paid, 2)
-    hit = f[f["net"].round(2) == round(paid, 2)]
-    n = int(len(hit))
-    mon = int(hit["monitor"].sum()) if "monitor" in hit.columns else 0
-    runs = n - mon
+    if "monitor" in f.columns:
+        f = f[~f["monitor"]].copy()
+    bands = []
+    for agreed, paid in rules:
+        hit = f[f["net"].round(2) == round(paid, 2)]
+        count = int(len(hit))
+        per = round(agreed - paid, 2)
+        bands.append({
+            "agreed": agreed, "paid": paid, "per": per,
+            "underpaid_trips": count, "owed": round(count * per, 2),
+        })
+    total_trips = int(sum(b["underpaid_trips"] for b in bands))
+    total_owed = round(sum(b["owed"] for b in bands), 2)
     return {
-        "paid": paid, "agreed": agreed, "per": per,
-        "underpaid_trips": n,
-        "underpaid_runs": runs, "underpaid_monitors": mon,
-        "owed": round(n * per, 2), "owed_runs": round(runs * per, 2),
+        "bands": bands,
+        "underpaid_trips": total_trips,
+        "owed": total_owed,
+        "per": 2.50,
+        "paid": 42.50,
+        "agreed": 45.00,
         "total_trips": int(len(f)),
     }
 
@@ -629,8 +636,9 @@ def owed_table(first_df, state_df, codes):
             basis.append("contract vs First paid")
         if up and up["underpaid_trips"]:
             owed += up["owed"]
-            basis.append(f"{up['underpaid_trips']} trips x {money(up['per'])} "
-                         f"({money(up['paid'])} vs {money(up['agreed'])})")
+            basis.append("; ".join(f"{b['underpaid_trips']} trips x {money(b['per'])} "
+                                  f"({money(b['paid'])} vs {money(b['agreed'])})"
+                                  for b in up["bands"] if b["underpaid_trips"]))
         if owed > 0.004:
             rows.append({
                 "State": c,
@@ -1150,18 +1158,19 @@ elif view == "Consolidated Report":
     for c0 in present_codes:
         up = underpay_analysis(first_all, c0)
         if up and up["underpaid_trips"]:
-            up_rows.append({
-                "State": c0, "Agreed Rate": up["agreed"], "First Paid Rate": up["paid"],
-                "Underpaid Trips": up["underpaid_trips"], "Per Trip": up["per"],
-                "First Owes": up["owed"]})
+            for band in up["bands"]:
+                if band["underpaid_trips"]:
+                    up_rows.append({
+                        "State": c0, "Trips": band["underpaid_trips"],
+                        "Official Price": band["agreed"], "Price Paid": band["paid"],
+                        "Shortfall per Trip": band["per"], "Total Owed": band["owed"]})
     if up_rows:
         updf = pd.DataFrame(up_rows)
-        st.markdown("#### Agreed-rate check - First underpaid")
-        st.caption("Trips First paid below the agreed rate. 'First Owes' = "
-                   "underpaid trips x the per-trip shortfall.")
-        st.dataframe(fmt_money_cols(updf, ["Agreed Rate", "First Paid Rate", "Per Trip", "First Owes"]),
+        st.markdown("#### Alaska claim by price")
+        st.caption("Each price band is calculated from First NET PAY. Total owed is the sum of all short-paid bands.")
+        st.dataframe(fmt_money_cols(updf, ["Official Price", "Price Paid", "Shortfall per Trip", "Total Owed"]),
                      use_container_width=True, hide_index=True)
-        st.metric("Total First owes (agreed-rate shortfall)", money(updf["First Owes"].sum()))
+        st.metric("Total First owes (all Alaska price bands)", money(updf["Total Owed"].sum()))
 
     un = first_all[first_all["state"] == "Unassigned"]
     if len(un):
