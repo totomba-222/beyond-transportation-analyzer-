@@ -1,537 +1,1320 @@
-"""Hatem's B.T. Analyzer - simple 3-page flow.  Run: streamlit run app.py
-Full-featured version (filters, weekly/monthly, Alaska audit, mappings) is in app_full.py."""
-import json
+# Hatem's B.T. Analyzer  -  Beyond Transportation weekly financial analyzer
+# -------------------------------------------------------------------------
+# DATA MODEL (as defined by Hatem):
+#   First report  (SP ITEMIZED REPORT)  -> NET PAY = what First ACTUALLY paid
+#                                           Beyond, per trip  (the cash truth).
+#   State reports (one file per state)   -> per trip:
+#        revenue  = the CONTRACTED price Beyond is supposed to earn
+#        PAY/payment = what Beyond pays the driver for that trip (the policy).
+#   So the pricing policy is taken straight from the state files - no manual
+#   rates to type. The state files also tell us which driver belongs to which
+#   state (grouping is baked into the files: S.CA = Riverside+Arizona,
+#   N.CA = Benicia+Sacramento+San Leandro+Berkeley+Richmond+El Dorado ...).
+#
+#   Revenue Gap = Contract Revenue - First Paid   (what First still owes)
+#   Profit      = Contract Revenue - Driver Pay
+#   Margin      = Profit / Contract Revenue
+# -------------------------------------------------------------------------
+import io, re, unicodedata, json, tempfile
+from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-import app_logic as AL
-import history as HI
-import history_store as HS
-import weekly_reports as W
-import classification as C
-import excel_generator as EG
-import pdf_generator as PG
-import ratebook as RB
-import pay_policy as PP
-import simple_reports as SR
-from config import DEFAULT_SETTINGS, STATE_NAMES
+st.set_page_config(page_title="Hatem's B.T. Analyzer", page_icon="BT", layout="wide")
 
-st.set_page_config(page_title="Beyond Transportation | Audit Dashboard", page_icon="🚐", layout="wide")
-MONEY_K = ("revenue", "payment", "profit", "difference", "paid")
-XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-
-_TBL = [0]
+# ----------------------------- styling (dark app) -----------------------------
 st.markdown("""
 <style>
-[data-testid='stElementToolbar']{display:none !important}
-:root{--navy:#153B5B;--teal:#0F766E;--gold:#D39B2A}
-.main .block-container{padding-top:2rem;max-width:1500px}
-h1,h2,h3{color:var(--navy)!important;letter-spacing:-.02em}
-[data-testid='stMetric']{color:#153B5B!important}
-[data-testid='stMetricLabel'],[data-testid='stMetricLabel'] *{color:#35546d!important;opacity:1!important;font-weight:600!important}
-[data-testid='stMetricValue'],[data-testid='stMetricValue'] *{color:#153B5B!important;opacity:1!important;font-weight:700!important}
-[data-testid='stMetricDelta'],[data-testid='stMetricDelta'] *{opacity:1!important}
-[data-testid='stMetric']{background:linear-gradient(135deg,#f7fafc,#eef5f7);border:1px solid #d9e4ea;border-left:4px solid var(--teal);padding:12px 14px;border-radius:10px;box-shadow:0 2px 8px rgba(21,59,91,.06)}
-[data-testid='stDataFrame']{border:1px solid #d9e4ea;border-radius:10px;overflow:hidden}
-section[data-testid='stSidebar']{background:linear-gradient(180deg,#153B5B 0%,#1d4d6f 100%)}
-section[data-testid='stSidebar'] *{color:white}
-.stButton>button,.stDownloadButton>button{border-radius:8px;border:1px solid #b8d5d2;font-weight:600}
-@media (prefers-color-scheme: dark){
-  h1,h2,h3{color:#8ed0ee!important}
-  .main .block-container p,.main .block-container label,.main .block-container [data-testid='stCaptionContainer']{color:#d7e5ed!important}
-  .main .block-container [data-testid='stExpander'] summary{color:#d7e5ed!important}
-}
+.stApp { background:radial-gradient(circle at 10% 0%,#172554 0%,#0b1020 42%,#0b101b 100%); color:#e8edf6; }
+section[data-testid="stSidebar"] { background:linear-gradient(180deg,#111b36 0%,#12172a 55%,#1e1635 100%); border-right:1px solid #26365d; }
+[data-testid="stSidebar"] .block-container { padding:1rem .85rem 2rem; }
+h1,h2,h3,h4 { color:#f2f6ff; }
+.kpi { background:linear-gradient(145deg,rgba(30,41,72,.95),rgba(15,23,42,.96)); border:1px solid #33456f;
+       border-radius:16px; padding:16px 18px; min-height:94px; box-shadow:0 8px 22px rgba(0,0,0,.16); }
+.kpi .lbl { font-size:11px; letter-spacing:.08em; color:#a9bbdb; text-transform:uppercase; }
+.kpi .val { font-size:26px; font-weight:750; color:#ffffff; margin-top:7px; }
+.kpi .sub { font-size:12px; color:#8fa5ce; margin-top:4px; }
+.good { color:#35d49a !important; } .bad { color:#ff7777 !important; } .warn { color:#ffcf5c !important; }
+div[data-testid="stDataFrame"] { border-radius:14px; overflow:hidden; border:1px solid #2a3a60; }
+.brand {padding:17px 15px;border-radius:18px;background:linear-gradient(135deg,#2563eb 0%,#4f46e5 48%,#7c3aed 100%);color:white;margin-bottom:17px;box-shadow:0 10px 28px rgba(37,99,235,.25);}
+.brand-title {font-size:18px;font-weight:850;letter-spacing:-.02em;} .brand-sub {font-size:11px;opacity:.82;margin-top:5px;}
+.section-title {font-size:10px;text-transform:uppercase;letter-spacing:.16em;color:#9fc5ff;font-weight:850;margin:18px 3px 8px;}
+.sidebar-note {font-size:11px;color:#9aaed0;padding:7px 4px 10px;line-height:1.45;}
+section[data-testid="stSidebar"] .stFileUploader {border-radius:12px;background:rgba(255,255,255,.035);}
+section[data-testid="stSidebar"] [data-testid="stExpander"] {border:1px solid #2a3b64;border-radius:12px;background:rgba(15,23,42,.32);}
+[data-testid="stMetric"] {background:#111b32;border:1px solid #2d416d;border-radius:13px;padding:10px;}
 </style>
 """, unsafe_allow_html=True)
 
+# ----------------------------- helpers -----------------------------
+MONITOR_RE = re.compile(r"\((?:M|MO|MON|MONITOR)\)", re.I)
 
-def _display_total(df):
-    """Keep the app compatible with older simple_reports.py deployments."""
-    if df is None or len(df) == 0:
-        return df
-    helper = getattr(SR, "ensure_total", None)
-    if callable(helper):
-        return helper(df)
-    labels = df.iloc[:, 0].astype(str).str.strip().str.upper()
-    if labels.isin(["TOTAL", "GRAND TOTAL"]).any():
-        return df.reset_index(drop=True)
-    row = {c: None for c in df.columns}
-    row[df.columns[0]] = "TOTAL"
-    for c in df.columns[1:]:
-        if pd.api.types.is_numeric_dtype(df[c]):
-            lc = str(c).lower()
-            row[c] = 100.0 if "%" in lc and (lc.endswith("%") or "share" in lc) else (None if "%" in lc else df[c].sum(min_count=1))
-    return pd.concat([df.reset_index(drop=True), pd.DataFrame([row])], ignore_index=True)
+SUMMARY_NAMES = {"total", "grand total", "subtotal", "sub total", "sum", "totals", "nan", ""}
 
-
-def show(df, height=None, title=None, add_total=True):
-    # Keep TOTAL rows and add one when a numeric report has none. Totals are never detail trips.
-    if add_total and df is not None and len(df):
-        df = _display_total(df)
-    if df is None or len(df) == 0:
-        st.info("No records."); return
-    cfg = {}
-    for c in df.columns:
-        lc = str(c).lower()
-        if pd.api.types.is_numeric_dtype(df[c]):
-            if "%" in lc: cfg[c] = st.column_config.NumberColumn(format="%.1f%%")
-            elif any(k in lc for k in MONEY_K) and not lc.startswith("trips"): cfg[c] = st.column_config.NumberColumn(format="$%.2f")
-    kw = {"height": height} if height else {}      # newer Streamlit rejects height=None
-    st.dataframe(df, use_container_width=True, hide_index=True, column_config=cfg, **kw)
-    if title:
-        _TBL[0] += 1
-        try: st.download_button("⬇️ PDF: " + title[:60], PG.table_pdf(df.head(600), title, "Table"), f"{title[:40].replace(' ', '_').replace('/', '-')}.pdf", "application/pdf", key=f"tpdf_{_TBL[0]}")
-        except Exception: pass
-
-
-def money(v): return "n/a" if pd.isna(v) else f"${v:,.2f}"
-
-
-@st.cache_data(show_spinner="Reading files...")
-def process(main_t, state_t, overrides_j, colmap_j, map_j):
-    return AL.process_uploads(list(main_t), list(state_t), json.loads(json.dumps(DEFAULT_SETTINGS)), json.loads(overrides_j), json.loads(map_j), json.loads(colmap_j))
-
-
-def pdf_button(label, key, fn):
-    if st.button(f"Generate PDF: {label}", key=f"gen_{key}"):
-        st.session_state[f"pdf_{key}"] = fn()
-    if st.session_state.get(f"pdf_{key}"):
-        st.download_button(f"⬇️ Download PDF: {label}", st.session_state[f"pdf_{key}"], f"{key}.pdf", "application/pdf", key=f"dl_{key}")
-
-
-st.title("Beyond Transportation | Financial & Operations Audit")
-st.caption("Professional financial and operations audit dashboard")
-ss = st.session_state; ss.setdefault("overrides", {}); ss.setdefault("colmap", {}); ss.setdefault("editable_map", {})
-with st.sidebar:
-    st.subheader("1) First / EverDriven reports")
-    mfiles = st.file_uploader("Upload First or EverDriven reports", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="m")
-    st.subheader("2) State reports")
-    sfiles = st.file_uploader("Upload state reports (optional)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="s")
-    ak_rate = st.number_input("Official Alaska rate ($)", value=45.0, step=0.5)
-    err_price = st.number_input("Lowest price paid in error ($) - trips at/above it ending in .50 are claimed", value=42.5, step=0.5)
-    st.subheader("3) Saved driver map (optional)")
-    mapfile = st.file_uploader("CSV with columns driver,state", type=["csv"], key="map")
-    st.subheader("4) Previous weeks history (optional)")
-    histfile = st.file_uploader("Upload weekly_history.csv from the previous week", type=["csv"], key="hist")
-if not mfiles:
-    st.info("Upload a First or EverDriven report to begin."); st.stop()
-
-mt = tuple((f.name, f.getvalue()) for f in mfiles); stt = tuple((f.name, f.getvalue()) for f in (sfiles or []))
-csv_map = {}
-if mapfile:
-    try:
-        _m = pd.read_csv(mapfile); csv_map = {str(r.driver): str(r.state) for r in _m.itertuples() if str(r.state) in STATE_NAMES}
-    except Exception as e:
-        st.warning(f"Driver map CSV could not be read: {e}")
-full_map = {**csv_map, **ss["editable_map"]}            # assignments made in this session win over the saved CSV
-res = process(mt, stt, json.dumps(ss["overrides"]), json.dumps(ss["colmap"]), json.dumps(full_map))
-for fname, sugg in res.unresolved_state_files:
-    st.warning(f"The state of '{fname}' could not be detected (suggestion: {sugg or 'none'}). Choose it:")
-    opts = [c for c in STATE_NAMES if c != "Unassigned"]
-    ch = st.selectbox(f"State of {fname}", opts, index=opts.index(sugg) if sugg in opts else 0, key=f"st_{fname}")
-    if st.button(f"Confirm {fname}", key=f"ap_{fname}"): ss["overrides"][fname] = ch; st.rerun()
-for fname, fields in res.needs_mapping:
-    heads = AL.peek_headers(dict(mt + stt)[fname], fname)
-    st.error(f"'{fname}': could not identify the columns {fields}. Select them manually:")
-    for fld in fields: ss["colmap"].setdefault(fname, {})[fld] = st.selectbox(f"{fname}: column for '{fld}'", heads, key=f"cm_{fname}_{fld}")
-    if st.button(f"Apply {fname}", key=f"cmb_{fname}"): st.rerun()
-for a, b in res.duplicate_uploads: st.warning(f"Duplicate file ignored: '{a}' is identical to '{b}'")
-if res.main is None or res.main.empty:
-    st.error("No trips found in the First/EverDriven files."); [st.write(w) for w in res.warnings]; st.stop()
-for _w in res.warnings:
-    if "date far" in _w or "other provider" in _w or "control" in _w.lower(): st.warning(_w)
-main, rec = res.main, SR.apply_rate_rule(res.rec, ak_rate, err_price)
-_all_main, _all_rec = main.copy(), rec.copy()
-for _df in (main, rec):                      # newer pandas keeps all-empty / mixed dates as text: always real datetimes (history, weekly and monthly reports use .dt)
-    if "date" in _df.columns: _df["date"] = pd.to_datetime(_df["date"], errors="coerce")     # rule applied everywhere: only the error-price trips stay REVENUE MISMATCH
-has_state = bool(len(rec) and (rec.state_source != "").any())
-n_un = int(main.state.isin(["Unassigned", "NEEDS REVIEW"]).sum())
-if n_un:
-    sug = C.suggest_states(main, res.st)
-    st.warning(f"{n_un:,} trips have no state yet. These drivers are not in any state report or in the saved driver map. "
-               "Uploading the state reports assigns them automatically; or assign them below.")
-    with st.expander(f"Assign {len(sug)} drivers without a state", expanded=True):
-        show(sug.drop(columns="driver_key"))
-        opts = ["(leave unassigned)"] + [c for c in STATE_NAMES if c != "Unassigned"]; picks = {}
-        for r_ in sug.to_dict("records"):
-            dflt = r_["Suggested state"] if r_["Suggested state"] in opts else opts[0]       # suggestion pre-selected, never applied without your click
-            picks[r_["driver_key"]] = st.selectbox(f"{r_['Driver']} ({r_['Trips']} trips)", opts, index=opts.index(dflt), key=f"asg_{r_['driver_key']}")
-        if st.button("Apply assignments"):
-            for k_, v_ in picks.items():
-                if v_ != opts[0]: ss["editable_map"][k_] = v_
-            st.rerun()
-_auto = main[main.state_source.str.startswith("trip route")]
-if len(_auto):
-    with st.expander(f"{_auto.driver.nunique()} new drivers were assigned automatically from the schools on their routes - please verify"):
-        _t = _auto.groupby(["driver_disp", "state", "state_source"]).agg(Trips=("main_amount", "size"), Revenue=("main_amount", "sum")).reset_index()
-        show(_t.rename(columns={"driver_disp": "Driver", "state": "State", "state_source": "Evidence"}))
-        st.caption("Wrong? Assign the driver in the panel above (your assignment overrides this) or upload the state report, which always wins.")
-if full_map:
-    st.sidebar.download_button("⬇️ Save driver map (CSV)", pd.DataFrame(sorted(full_map.items()), columns=["driver", "state"]).to_csv(index=False), "driver_map.csv", "text/csv")
-
-# Optional report filters are applied only after upload parsing and state assignment.
-with st.sidebar:
-    st.subheader("5) Report filters (optional)")
-    _driver_options = sorted(main.driver_disp.dropna().astype(str).str.strip().unique(), key=str.casefold)
-    _provider_options = sorted(main.provider.map(SR.PROVIDER_NAMES).fillna(main.provider).dropna().astype(str).unique(), key=str.casefold)
-    selected_drivers = st.multiselect("Drivers", _driver_options, default=[], help="Leave empty to include every driver.")
-    selected_providers = st.multiselect("Providers", _provider_options, default=[], help="Leave empty to include every provider.")
-
-def _filter_values(df, column, selected):
-    if not selected or column not in df.columns:
-        return pd.Series(True, index=df.index)
-    wanted = {str(v).strip().casefold() for v in selected}
-    return df[column].fillna("").astype(str).str.strip().str.casefold().isin(wanted)
-
-if selected_drivers or selected_providers:
-    _main_driver_col = "driver_disp" if "driver_disp" in main.columns else "driver"
-    _rec_driver_col = "driver_disp" if "driver_disp" in rec.columns else "driver"
-    _main_provider = main.provider.map(SR.PROVIDER_NAMES).fillna(main.provider).astype(str)
-    _rec_provider = rec.provider.map(SR.PROVIDER_NAMES).fillna(rec.provider).astype(str) if "provider" in rec.columns else pd.Series("", index=rec.index)
-    _driver_mask = _filter_values(main, _main_driver_col, selected_drivers)
-    _rec_driver_mask = _filter_values(rec, _rec_driver_col, selected_drivers)
-    _provider_mask = _main_provider.str.strip().str.casefold().isin({str(v).strip().casefold() for v in selected_providers}) if selected_providers else pd.Series(True, index=main.index)
-    _rec_provider_mask = _rec_provider.str.strip().str.casefold().isin({str(v).strip().casefold() for v in selected_providers}) if selected_providers else pd.Series(True, index=rec.index)
-    main = main.loc[_driver_mask & _provider_mask].reset_index(drop=True)
-    rec = rec.loc[_rec_driver_mask & _rec_provider_mask].reset_index(drop=True)
-    if len(main) == 0:
-        st.warning("The selected filters returned no trips. Clear one or more filters to generate a report.")
-        st.stop()
-    st.sidebar.caption(f"Active filter: {len(main):,} trips selected")
-
-_prev = HS.load()
-if histfile:
-    try:
-        _uploaded_history = HI.from_csv(histfile)
-        _prev = HI.merge(_prev, _uploaded_history)
-    except Exception as e: st.warning(f"History CSV could not be read: {e}")
-@st.cache_data(show_spinner="Checking prices and pay policy...")
-def _week_extras(_main, _rec, _book, rate, err, key):
-    import simple_pdf as _SP
-    return _SP.week_extras(_main, _rec, _book, rate, err)       # per state: trips paid below the agreed price / above the pay policy (saved in the history for next week's comparison)
-
-
-try:
-    _history_has_state = bool(len(_all_rec) and (_all_rec.state_source != "").any())
-    _ex = _week_extras(_all_main, _all_rec, RB.load(), ak_rate, err_price, (mt, stt, json.dumps(ss["overrides"]), json.dumps(ss["colmap"]), json.dumps(full_map))) if _history_has_state else {}
-except Exception:
-    _ex = {}
-_cur_rows = HI.add_extras(HI.weekly_rows(_all_rec), _ex) if len(_all_rec) else pd.DataFrame(columns=HI.COLS)
-hist = HI.merge(_prev, _cur_rows)
-try:
-    HS.save(hist)
-except Exception as e:
-    st.sidebar.warning(f"Weekly history could not be saved automatically: {e}")
-st.sidebar.caption("The app saves weekly totals during normal reruns. For reliable retention after a cloud restart or redeploy, download weekly_history.csv and upload it again next week.")
-st.sidebar.download_button("⬇️ Download weekly history (CSV)", HI.to_csv(hist), "weekly_history.csv", "text/csv")
-_state_codes = sorted(rec.loc[rec.state_source != "", "state"].dropna().unique()) if len(rec) and "state_source" in rec.columns else []
-_state_labels = {f"{i + 3}) {STATE_NAMES.get(code, code)} state report": code for i, code in enumerate(_state_codes)}
-_consolidated_label = f"{len(_state_labels) + 3}) Consolidated state summary"
-_general_labels = {
-    "discrepancy": f"{len(_state_labels) + 4}) Discrepancy report",
-    "weekly": f"{len(_state_labels) + 5}) Weekly comparison",
-    "monthly": f"{len(_state_labels) + 6}) Monthly report",
-    "monthly_cmp": f"{len(_state_labels) + 7}) Monthly comparison",
-    "policy": f"{len(_state_labels) + 8}) Driver pay policy review",
-    "driver": f"{len(_state_labels) + 9}) Driver report",
+STATE_ALIASES = {
+    "SCA":"S.CA","SOUTHCA":"S.CA","SOUTHERNCA":"S.CA","SOUTHCALIFORNIA":"S.CA",
+    "RSAZ":"S.CA","RIVERSIDE":"S.CA","ARIZONA":"S.CA","AZ":"S.CA",
+    "NCA":"N.CA","NORTHCA":"N.CA","NORTHERNCA":"N.CA","NORTHCALIFORNIA":"N.CA",
+    "NORTHCAREPORT":"N.CA","BENICIA":"N.CA","SAC":"N.CA","SACRAMENTO":"N.CA",
+    "MON":"N.CA","MONTEREY":"N.CA","SANLEANDRO":"N.CA",
+    "BERKELEY":"N.CA","RICHMOND":"N.CA","ELDORADO":"N.CA",
+    "IL":"IL","ILLINOIS":"IL","ILREPORT":"IL",
+    "NM":"NM","NEWMEXICO":"NM","ABQ":"NM","ALBUQUERQUE":"NM",
+    "OR":"OR","OREGON":"OR",
+    "AK":"AK","ALASKA":"AK",
 }
-_report_options = ["1) First report", "2) EverDriven report", *_state_labels.keys(), _consolidated_label, *_general_labels.values()]
-page = st.sidebar.radio("Report", _report_options)
-with st.sidebar:
-    st.divider()
-    if has_state: pdf_button("Combined report (all 3)", "combined", lambda: PG.combined_report(main, rec, rate=ak_rate, adjustments=res.adjustments, err=err_price))
-    pdf_button("MASTER report (everything in one file)", "master", lambda: PG.master_report(main, rec, hist, RB.load(), rate=ak_rate, err=err_price, adjustments=res.adjustments))
-    st.caption("Select a report above to preview it in the main workspace, then use its download button.")
-names = {v: k for k, v in STATE_NAMES.items()}
 
-# ------------------------------------------------------------------ page 1
-if page in ("1) First report", "2) EverDriven report"):
-    _provider_view = "First" if page.startswith("1)") else "EverDriven"
-    _main_all, _rec_all = main, rec
-    _main_provider = _main_all.provider.map(SR.PROVIDER_NAMES).fillna(_main_all.provider).astype(str).str.casefold()
-    _rec_provider = rec.provider.map(SR.PROVIDER_NAMES).fillna(rec.provider).astype(str) if "provider" in rec.columns else pd.Series("", index=rec.index)
-    _rec_provider = _rec_provider.where(_rec_provider.str.strip().ne(""), rec.state.map(PG.provider_of) if "state" in rec.columns else _rec_provider).astype(str).str.casefold()
-    main = _main_all[_main_provider == _provider_view.casefold()].copy()
-    rec = _rec_all[_rec_provider == _provider_view.casefold()].copy()
-    has_state = bool(len(rec) and (rec.state_source != "").any())
-    label = SR.provider_label(main)
-    st.header(f"{_provider_view} report")
-    o = SR.first_overview(main, res.adjustments); c = st.columns(6 if "Adjustments" in o else 4)
-    c[0].metric("Total trips", f"{o['Trips']:,}"); c[1].metric("Total revenue", money(o["Revenue"])); c[2].metric("Drivers", f"{o['Drivers']:,}"); c[3].metric("Miles", f"{o['Miles']:,.0f}")
-    if "Adjustments" in o:
-        c[4].metric("Adjustments", money(o["Adjustments"])); c[5].metric("Net revenue received", money(o["Net revenue"]))
-        with st.expander("Non-trip adjustments"): show(res.adjustments)
-    if main.provider.nunique() > 1:
-        st.subheader("Totals by provider"); show(SR.provider_table(main), title="Totals by provider")
-        st.subheader("Totals by state and provider"); show(SR.state_provider_table(main), title="Totals by state and provider")
-    t = SR.first_state_table(main); st.subheader("Totals by state" + (" (all providers combined)" if main.provider.nunique() > 1 else "")); show(t, title="Totals by state")
-    st.bar_chart(t.set_index("State")[["Revenue"]])
-    rs, rgrp, rdrv, rdet = SR.first_rate_audit(main, ak_rate, err=err_price)
-    if rs["Trips below official rate"]:
-        st.subheader(f"Alaska rate check - trips short by the fixed ${ak_rate-err_price:,.2f} (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)")
-        c2 = st.columns(3); c2[0].metric(f"Trips paid ${err_price:,.2f}", f"{rs['Trips below official rate']:,}"); c2[1].metric("Total owed by the provider", money(rs["Total owed"])); c2[2].metric("Drivers affected", f"{rs['Drivers affected']:,}")
-        show(rgrp, title="Alaska claim by price")
-        if rs["Other trips below the rate (not claimed)"]:
-            st.info(f"{rs['Other trips below the rate (not claimed)']} other Alaska trips were paid below the rate at a different price ({rs['Other prices (not claimed)']}) - NOT part of this claim (shortfall {money(rs['Their shortfall (not claimed)'])}).")
-        with st.expander("Claim by driver"): show(rdrv, title="Alaska claim by driver")
-        with st.expander("Claim - trip by trip"): show(rdet, 400)
-    book = RB.load(); pcs, pcd, pca = SR.price_check(main, book, err_price, ak_rate)
-    st.subheader("Price check against contract prices (rate book)")
-    st.caption("Contract price per route is learned from earlier state reports (same route; otherwise same state and miles). Cancelled / $0 trips are excluded. Alaska: only the error-price trips are claimed.")
-    show(pcs, title="Price check against contract prices")
-    # Claims metrics must use unique detail trips only; TOTAL is a display row, never a trip.
-    _claim_detail = pcd.copy() if pcd is not None else pd.DataFrame()
-    if len(_claim_detail) and "State" in _claim_detail.columns:
-        _claim_detail = _claim_detail[_claim_detail.State.astype(str).str.upper().ne("TOTAL")].copy()
-        _dedupe = [c for c in ["State", "Date", "Driver", "Trip ID", "Trip Name", "Miles", "Paid", "Contract price", "Source file", "Source row"] if c in _claim_detail.columns]
-        if _dedupe:
-            _claim_detail = _claim_detail.drop_duplicates(_dedupe, keep="first").reset_index(drop=True)
-    _cl_states = sorted(_claim_detail.State.dropna().unique()) if len(_claim_detail) else []
-    st.subheader("CLAIMS to First / EverDriven - trips paid below the contract price" + (": " + ", ".join(_cl_states) if _cl_states else ""))
-    st.caption("Basis per trip: same route paid more in earlier weeks, same state + miles, or the Alaska fixed rule. Each state has the claim by price, by driver and trip by trip.")
-    _tot_n, _tot_amt = int((-_claim_detail["Difference"] > 0).sum()), float(-_claim_detail["Difference"].sum()) if len(_claim_detail) else 0.0
-    cc = st.columns(2); cc[0].metric("Trips to claim", f"{_tot_n:,}"); cc[1].metric("Total to claim", money(_tot_amt))
-    for stn in _cl_states:
-        dd = _claim_detail[_claim_detail.State == stn]
-        if dd.empty: continue
-        gp, gd = SR.claim_tables(dd)
-        with st.expander(f"{stn}: {len(dd):,} trips, {money(-dd['Difference'].sum())}", expanded=False):
-            show(gp, title=f"{stn} - claim by price"); show(gd, title=f"{stn} - claim by driver"); show(dd, 400, title=f"{stn} - claim trip by trip")
-    st.subheader("Trip-by-trip detail")
-    pick = st.selectbox("State", list(t.State)); d = SR.first_state_detail(main, names.get(pick, pick))
-    st.caption(f"{len(d):,} trips - total {money(d['Revenue (trip price paid)'].sum())}"); show(d, 500)
-    sheets = {"Overall": pd.DataFrame([o]), "By provider": SR.provider_table(main), "By state and provider": SR.state_provider_table(main), "By state": t, "Price check": pcs, "Price check detail": _claim_detail, "Adjustments": res.adjustments, **({"Alaska claim": rdet, "Alaska claim by driver": rdrv} if len(rdet) else {})}
-    for code in main.state.unique(): sheets[STATE_NAMES.get(code, code)[:28]] = SR.first_state_detail(main, code)
-    st.download_button("⬇️ Excel (totals + detail per state)", EG.build_workbook(sheets), "First_Report.xlsx", XLSX)
-    pdf_button(f"{label} report", "first_report", lambda: PG.first_report(main, adjustments=res.adjustments, rate=ak_rate, err=err_price, with_book=True, states_with_report=set(rec[rec.state_source != ""].state), rec=rec))
+# Route/city hints. Exact city pricing should be supplied in the weekly
+# breakdown; these hints only assign a trip to its state.
+ROUTE_STATE_HINTS = {
+    "BERKELEY":"N.CA", "BENICIA":"N.CA", "RICHMOND":"N.CA",
+    "SAN LEANDRO":"N.CA", "EL DORADO":"N.CA", "ELDORADO":"N.CA",
+    "OAKLAND":"N.CA", "HAYWARD":"N.CA", "FREMONT":"N.CA",
+    "CONCORD":"N.CA", "WALNUT CREEK":"N.CA", "VALLEJO":"N.CA",
+    "SAN PABLO":"N.CA", "ANTIOCH":"N.CA", "FAIRFIELD":"N.CA",
+    "SACRAMENTO":"N.CA", "MONTEREY":"N.CA",
+    "RIVERSIDE":"S.CA", "ARIZONA":"S.CA", "PHOENIX":"S.CA",
+    "SAN DIEGO":"S.CA", "LOS ANGELES":"S.CA",
+    "ANCHORAGE":"AK", "PORTLAND":"OR", "GRESHAM":"OR",
+    "SALEM":"OR", "ALBUQUERQUE":"NM", "CHICAGO":"IL",
+}
 
-# ------------------------------------------------------------------ page 2
-elif page.startswith("2"):
-    st.header("State reports")
-    _book = RB.load(); _with = set(rec[rec.state_source != ""].state)
-    _est = SR.estimate_financials(main, _book, _with)
-    if not has_state:
-        st.info("Upload the state reports in the sidebar to see ACTUAL revenue, payments and profit.")
-        if len(_est): st.subheader("ESTIMATED financial performance (no state report yet)"); st.caption("Estimate, not actual: driver payments come from earlier weeks' pay rates."); show(_est)
-        st.stop()
-    t = SR.state_financials(rec)
-    show(t[["State", "Trips", "Revenue", "Driver Payments", "Profit", "Margin %"]])
-    st.subheader("State shares of total trips, revenue and profit")
-    st.caption("Percentages use the same agreed-price state-report rows above. TOTAL is a control row and should equal 100% in each column.")
-    shares = SR.state_share_table(rec)
-    show(shares, title="State shares of total trips, revenue and profit")
-    if len(_est): st.subheader("ESTIMATED performance for states without a state report"); st.caption("Estimate, not actual: not included in the table above."); show(_est)
-    if t["Monitor payments"].sum() > 0: st.caption("Monitor (MO) payments are costs: included in Driver Payments and Profit; monitors have no trip revenue of their own.")
-    st.bar_chart(t.set_index("State")[["Revenue", "Driver Payments", "Profit"]])
-    st.caption("This page is summary-only. Trip-level detail is kept in the Excel download and can be opened below only when needed.")
-    with st.expander("Optional trip-level detail (not included in the summary report)"):
-        pick = st.selectbox("State detail", list(t.State))
-        show(SR.state_trip_detail(rec, names.get(pick, pick)), 500, title="State trip-level detail")
-    # The general state summary stays on the agreed-price financial view;
-    # Alaska's paid/agreed comparison is available only in its state detail.
-    sheets = {"States": t[["State", "Trips", "Revenue", "Driver Payments", "Profit", "Margin %"]],
-              "State shares": shares}
-    for code in rec[rec.state_source != ""].state.unique(): sheets[STATE_NAMES.get(code, code)[:28]] = SR.state_trip_detail(rec, code)
-    st.download_button("⬇️ Excel (state reports)", EG.build_workbook(sheets), "State_Reports.xlsx", XLSX)
-    pdf_button("State Financial Report - 3 tables", "states", lambda: PG.states_financial_report(rec, main))
+def state_from_route(text):
+    t = str(text or '').upper()
+    for city, code in sorted(ROUTE_STATE_HINTS.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if city in t:
+            return code
+    return None
 
-# ------------------------------------------------------------------ page 3
-elif page in _state_labels:
-    st.header(f"{STATE_NAMES.get(_state_labels[page], _state_labels[page])} state report")
-    st.caption("This report is displayed in the application first. The compact PDF download is available after the preview.")
-    import state_view as SV
-    _selected_state = _state_labels[page]
-    SV.render(_selected_state, main, rec, hist, RB.load(), ak_rate, err_price, show)
+# Driver-to-location map extracted from the supplied weekly locations report.
+LOCATION_DRIVER_STATE = {'2 608': 'N.CA',
+ 'abdalrahman omer fadlalla': 'N.CA',
+ 'abdelaziz dafi': 'NM',
+ 'abdoun abdulmutalb hassan abdoun': 'OR',
+ 'abdulazlz hamwl': 'OR',
+ 'abdulfatah ali alowdi': 'N.CA',
+ 'abdulgaleel a albadani': 'N.CA',
+ 'abdullah ahmed eissa': 'N.CA',
+ 'abdulrahman alnagar alnagar': 'N.CA',
+ 'abeer ahmad dhaifallah': 'N.CA',
+ 'abla suleiman': 'S.CA',
+ 'adam ait azzat': 'NM',
+ 'adeeb saleh anagar': 'N.CA',
+ 'adham hammadeh': 'OR',
+ 'adonis gonzalez': 'NM',
+ 'ahmad jaarah': 'S.CA',
+ 'ahmat aboubakar': 'OR',
+ 'ahmed musaad almakkawi': 'N.CA',
+ 'aicha orabi': 'OR',
+ 'akram awad': 'S.CA',
+ 'alaa hassan alhalaqi': 'OR',
+ 'alberto ramirez': 'S.CA',
+ 'alexis santos': 'NM',
+ 'ali saleh hassan': 'N.CA',
+ 'alsadig m mohammed': 'N.CA',
+ 'amer ali alabshalah': 'N.CA',
+ 'ammar alammari': 'N.CA',
+ 'angely wladiuska carrero': 'NM',
+ 'arette celeste eredia': 'S.CA',
+ 'asalia azucena escobedo barrios de giron': 'OR',
+ 'ashu no last name': 'S.CA',
+ 'asma mohammed alhamdani': 'N.CA',
+ 'atta ul mohsin': 'S.CA',
+ 'avinash tiwari': 'S.CA',
+ 'awad ali arbab': 'IL',
+ 'ayman awad': 'NM',
+ 'aziza rayan': 'S.CA',
+ 'azmi maghathe': 'S.CA',
+ 'basem chami': 'OR',
+ 'bashka hussein abdirahman': 'OR',
+ 'bassel bahnassi': 'S.CA',
+ 'brahim bouhamadi': 'NM',
+ 'christine abrego leyva': 'NM',
+ 'dana r dbiesi': 'S.CA',
+ 'danier requejo': 'NM',
+ 'dayanys pie rodriguez': 'NM',
+ 'denakhalil mahmoud al shoukha': 'S.CA',
+ 'dianelis dr la caridad delgado san juan': 'NM',
+ 'dina farha': 'S.CA',
+ 'djamal ali alkhali': 'OR',
+ 'doangjok otan': 'OR',
+ 'douglas omar giron': 'OR',
+ 'emad h zaki': 'OR',
+ 'fares ameen alshalh': 'N.CA',
+ 'fitsum t tessema': 'NM',
+ 'fuad aleiadih': 'S.CA',
+ 'getachew dadi areda': 'OR',
+ 'ghofran aldudu': 'OR',
+ 'hadeel m al imam': 'OR',
+ 'hanan hassan almalahi': 'N.CA',
+ 'hanan mezher alhashimi': 'OR',
+ 'hasan ammar alkadi': 'OR',
+ 'hashmatullah alam': 'OR',
+ 'hassan mahmoud hassan': 'N.CA',
+ 'heba al nser': 'S.CA',
+ 'hesham alrawhani': 'N.CA',
+ 'hiadar elsayed': 'N.CA',
+ 'himanshu gupta': 'S.CA',
+ 'hiter requejo pena': 'NM',
+ 'hoda sharaby': 'S.CA',
+ 'husni mubarik': 'N.CA',
+ 'hussein ibrahim alsheikh': 'OR',
+ 'hussien al akraa': 'OR',
+ 'ibrahim m elsayed': 'N.CA',
+ 'ibrahim mahmoud hassan mohamed': 'N.CA',
+ 'isam qadari': 'N.CA',
+ 'issa a ghallan': 'OR',
+ 'iyad yousef hamdan': 'S.CA',
+ 'jaafar jaafar': 'OR',
+ 'jennifer soes alizon': 'NM',
+ 'jihane benchaouch': 'S.CA',
+ 'jinan jasim': 'OR',
+ 'juan fuenmayor': 'NM',
+ 'judith mutalegwa kizungu': 'IL',
+ 'julie ali hussein': 'OR',
+ 'jumana f naser': 'NM',
+ 'kassaye amaha medhin': 'OR',
+ 'katy martinez barboza': 'OR',
+ 'khaled almaliki': 'N.CA',
+ 'khalid abu sarriyeh': 'S.CA',
+ 'khalil asfan': 'NM',
+ 'leen albahnassi': 'S.CA',
+ 'leila hamad rayan': 'S.CA',
+ 'lithe farouk abdullah': 'S.CA',
+ 'lucia c rosendo': 'NM',
+ 'lulit girma bune': 'N.CA',
+ 'mahamat noh': 'OR',
+ 'mandeep singh': 'S.CA',
+ 'maram issa ghallan': 'OR',
+ 'maria rivera ramirez': 'S.CA',
+ 'martin bugere': 'IL',
+ 'mayelin rives santiesteban': 'NM',
+ 'miriam dawod rayan': 'S.CA',
+ 'mohamad ali alakraa': 'OR',
+ 'mohamad ali shukur': 'OR',
+ 'mohamed ahmed hugais': 'N.CA',
+ 'mohamed hussein altayeb abdalla': 'N.CA',
+ 'mohamed omar ali': 'N.CA',
+ 'mohamed omir': 'N.CA',
+ 'mohammad hamdan ahmad alsutari': 'S.CA',
+ 'mohammad m al bitari': 'NM',
+ 'mohammad qasem hemat': 'N.CA',
+ 'mohammed a i hejab': 'N.CA',
+ 'mohammed h adam': 'N.CA',
+ 'mohaned abdelazim ahmed elwali': 'N.CA',
+ 'mona bazzoun': 'S.CA',
+ 'mostafa safwan alhakim': 'S.CA',
+ 'mostafa sharaby': 'S.CA',
+ 'muhammad bilal naeem': 'S.CA',
+ 'muhammad laiq': 'N.CA',
+ 'muhammad obaidul hussain': 'S.CA',
+ 'mustafa ali albarea': 'N.CA',
+ 'mustafa f m zatar': 'S.CA',
+ 'mustafa hassan abdalkareem': 'N.CA',
+ 'mustafa mabrour': 'OR',
+ 'nabeel aldabbas': 'S.CA',
+ 'nada a suleiman': 'S.CA',
+ 'nada abusnoubar': 'S.CA',
+ 'nafeesa hakimi': 'NM',
+ 'nagi alnaeem': 'N.CA',
+ 'nagibah e alghazali': 'N.CA',
+ 'najib fettah': 'NM',
+ 'nasri abdirahman hussen': 'OR',
+ 'nesrin elshabasy': 'S.CA',
+ 'niazbina joyan': 'NM',
+ 'niveen mohd abdel aziz abbad': 'S.CA',
+ 'nonamegiven sukhvinder': 'S.CA',
+ 'omer mustafa': 'N.CA',
+ 'omer omer': 'N.CA',
+ 'radwan soueidan': 'NM',
+ 'raisa rosendo': 'NM',
+ 'rana muhammad abrar bashir': 'S.CA',
+ 'rana nazmi abu samrah salaymeh': 'S.CA',
+ 'rasem s alessa': 'NM',
+ 'rashid masood malik': 'N.CA',
+ 'rehan ahmad malik': 'S.CA',
+ 'robert luis cabrera ibargoyin': 'NM',
+ 'rodney perez': 'NM',
+ 'ruben bruno ramirez rivera': 'S.CA',
+ 'safwan alhakim': 'S.CA',
+ 'saif said awda': 'S.CA',
+ 'salah hassan': 'N.CA',
+ 'salah musa hussein': 'S.CA',
+ 'salwa saleh anagar': 'N.CA',
+ 'samir m abas': 'N.CA',
+ 'sandeep singh bajwa': 'S.CA',
+ 'sanoussi ali alkhali': 'OR',
+ 'saqib hussain': 'S.CA',
+ 'sarah hamade rayyan': 'S.CA',
+ 'siddieg basher khair': 'N.CA',
+ 'snose omar hamid ali': 'N.CA',
+ 'solomon bekkele': 'N.CA',
+ 'sucad hassan cali': 'N.CA',
+ 'suhaib yousef batayneh': 'N.CA',
+ 'sukhjit singh': 'S.CA',
+ 'sultan alhalemi': 'N.CA',
+ 'syed saleem ahmad': 'S.CA',
+ 'tahani hussain': 'S.CA',
+ 'taquia davis': 'S.CA',
+ 'taranjeet singh': 'S.CA',
+ 'tarek m beltagy': 'NM',
+ 'thaer abusnoubar': 'S.CA',
+ 'thet naing tun': 'OR',
+ 'wadah alomaisi alomaisi': 'N.CA',
+ 'waeel al auosh': 'OR',
+ 'wesal m alemam': 'OR',
+ 'wilder antonio montejo arencibia': 'NM',
+ 'yara fakhrieh jaber': 'S.CA',
+ 'yaremys rodriguez rosendo': 'NM',
+ 'yasmany carmona luna': 'NM',
+ 'yeshi challa': 'N.CA',
+ 'yoel graveran': 'NM',
+ 'yosmer armando carrero': 'NM',
+ 'yousef yahya alzawkari': 'N.CA',
+ 'yuder casanova robles': 'NM',
+ 'zainab gheni': 'OR',
+ 'zajary laza chapotin': 'NM',
+ 'zeinab ali': 'NM',
+ 'zohra joyan': 'NM'}
 
-elif page == _general_labels["discrepancy"]:
-    st.header("Differences between First and the state reports")
-    if not has_state: st.info("Upload the state reports to see the differences."); st.stop()
-    n_acc, amt_acc = SR.accepted_summary(rec)
-    if n_acc: st.caption(f"{n_acc} Alaska trips with other price differences (total ${abs(amt_acc):,.2f}) are treated as correct and excluded from the claim; only trips paid ${err_price:,.2f} are claimed.")
-    _match = rec.copy()
-    _match["Provider"] = _match.provider.map(SR.PROVIDER_NAMES).fillna(_match.provider) if "provider" in _match.columns else "Unknown"
-    _match["State"] = _match.state.map(lambda c: STATE_NAMES.get(c, c))
-    _match = _match.groupby(["Provider", "State", "audit_status"], dropna=False).size().reset_index(name="Trips")
-    _match = _match.rename(columns={"audit_status": "Matching result"})
-    st.subheader("First / EverDriven to state-report matching")
-    st.caption("Every uploaded trip is classified once: matched, price/payment difference, missing on one side, duplicate, or manual review.")
-    show(_match, title="Matching results by provider and state")
-    st.subheader("Revenue bridge: First/EverDriven to state report"); show(SR.revenue_bridge(rec, ak_rate, err_price), title="Revenue bridge")
-    t = SR.discrepancy_summary(rec); show(t, title="Summary of differences by state")
-    if len(t): st.metric("Total price difference (First - State)", money(t["Total difference (First - State)"].sum()))
-    sheets = {"Matching results": _match, "Revenue bridge": SR.revenue_bridge(rec, ak_rate, err_price), "Summary": t}
-    for code in rec[rec.state_source != ""].state.unique():
-        a, s, f = SR.discrepancy_sections(rec, code); nm = STATE_NAMES.get(code, code)
-        if not (len(a) or len(s) or len(f)): continue
-        with st.expander(f"{nm}: {len(a)} price differences, {len(s)} state-only trips, {len(f)} First-only trips"):
-            cl, ot = SR.claim_split(rec, code, ak_rate, err_price)
-            if len(cl): st.markdown(f"**Claim to First: trips short by the fixed ${ak_rate-err_price:,.2f} (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)**"); show(cl)
-            pp_, pd_, po_ = SR.price_diff_claim(rec, code, ak_rate, err_price)
-            if len(pp_): st.markdown("**Claim to First/EverDriven: trips paid LESS than the state report price**"); show(pp_, title=f"{nm} - claim by price"); show(pd_, title=f"{nm} - claim by driver"); sheets[f"{code} claim"[:31]] = pp_
-            if len(po_): st.markdown("**Provider paid MORE than the state report (no claim - information)**"); show(po_)
-            mo = SR.monitor_by_driver(rec, code)
-            if len(mo): st.markdown("**Monitor (MO) payments - costs with no trip revenue (information only)**"); show(mo); sheets[f"{code} monitors"[:31]] = mo
-            for ttl, df, sh in (("Trips with a different price", a, "price"), ("In the state report but not in First", s, "state-only"), ("In First but not in the state report", f, "First-only")):
-                if len(df): st.markdown(f"**{ttl}**"); show(df); sheets[f"{code} {sh}"[:31]] = df
-    st.download_button("⬇️ Excel (discrepancies)", EG.build_workbook(sheets), "Discrepancies.xlsx", XLSX)
-    pdf_button("Discrepancy report", "disc", lambda: PG.discrepancy_report(rec, ak_rate, err_price))
+def norm_name(s):
+    s = unicodedata.normalize("NFKD", str(s)).replace("\u200b", "")
+    return re.sub(r"\s+", " ", s).strip().lower()
 
-
-# ------------------------------------------------------------------ page 10: consolidated summary
-elif page == _consolidated_label:
-    st.header("Consolidated company, provider, and state summary")
-    st.caption("Company-wide financial summary. First and EverDriven are separate provider reports. Each state row shows trips, revenue, driver payments, profit, margin, amount to request, and the state's trip/revenue share of its provider total. Weekly comparisons are available in the Weekly comparison report.")
-    if has_state:
-        pdf_button("State report - exactly 3 tables", "state_three_tables_page", lambda: PG.state_three_table_report(main, rec, RB.load(), ak_rate, err_price))
-    _sum_tabs = PG.consolidated_summary_tables(main, rec, RB.load(), ak_rate, err_price)
-    st.subheader("Company total - First + EverDriven")
-    st.subheader("First and EverDriven consolidated totals")
-    st.caption("Exactly two provider rows: one for First and one for EverDriven. Company totals are shown below the provider table.")
-    show(_sum_tabs["providers"].head(2), title="First and EverDriven totals", add_total=False)
-    st.subheader("Company total - First + EverDriven")
-    show(_sum_tabs["company"], title="Company consolidated summary")
-    st.subheader("State totals under each provider")
-    _state_summary = _sum_tabs["states"].copy()
-    if len(_state_summary):
-        _state_summary["Trips % of total"] = _state_summary["Trips"] / _state_summary["Trips"].sum() * 100
-        _state_summary["Revenue % of total"] = _state_summary["Revenue"] / _state_summary["Revenue"].sum() * 100
-        _state_summary["Profit % of total"] = _state_summary["Profit"] / _state_summary["Profit"].sum() * 100
-    show(_state_summary, title="State totals and shares of company totals")
-    if len(_sum_tabs["providers"]):
-        _pchart = _sum_tabs["providers"][["Provider", "Amount to request from provider"]].dropna().set_index("Provider")
-        if len(_pchart):
-            st.subheader("Amount to request from each provider")
-            st.bar_chart(_pchart)
-    if len(_sum_tabs["states"]):
-        _schart = _sum_tabs["states"].copy()
-        _schart["Provider / State"] = _schart["Provider"].astype(str) + " / " + _schart["State"].astype(str)
-        _schart = _schart[["Provider / State", "Policy loss"]].dropna().set_index("Provider / State")
-        if len(_schart):
-            st.subheader("Potential lost profit from paying above policy")
-            st.bar_chart(_schart)
-    st.download_button("⬇️ Excel (summary only)", EG.build_workbook({"Company total": _sum_tabs["company"], "Provider totals": _sum_tabs["providers"].head(2), "State totals": _state_summary}), "Consolidated_Summary.xlsx", XLSX)
-
-# ------------------------------------------------------------------ page 4: weekly comparison
-elif page == _general_labels["weekly"]:
-    st.header("Weekly comparison")
-    st.caption("Previous weeks come from the history CSV you upload in the sidebar plus this session. Revenue = paid by First / EverDriven; payments, profit and margin exist only for states with a state report.")
-    ws = HI.weeks(hist)
-    if not ws: st.info("No dated trips."); st.stop()
-    wk = pd.Timestamp(st.selectbox("Reporting week (Mon-Sun)", ws[::-1], format_func=lambda d: f"{pd.Timestamp(d):%Y-%m-%d} to {pd.Timestamp(d) + pd.Timedelta(days=6):%Y-%m-%d}"))
-    t, ci, pi, warns = HI.weekly_compare(hist, wk)
-    for w_ in warns: st.warning(w_)
-    show(HI.fmt_table(t, ["Current week", "Previous week", "Difference"]))
-    lf, both = HI.weekly_like_for_like(hist, wk)
-    if lf is not None:
-        st.subheader("Like-for-like: states with a state report in both weeks (" + ", ".join(STATE_NAMES.get(s, s) for s in both) + ")"); show(HI.fmt_table(lf, ["Current week", "Previous week", "Difference"]))
-    ss_ = HI.weekly_state_summary(hist, wk); st.subheader("By state"); show(ss_)
-    st.bar_chart(ss_.set_index("State")[["Revenue current", "Revenue previous"]])
-    with st.expander("By driver (needs both weeks in this session)"):
-        try:
-            dt_, _, _, dw_ = W.weekly_report(rec, wk, by="driver"); show(dt_) if dt_ is not None and len(dt_) else st.caption("Upload both weeks together to compare drivers.")
-        except Exception as e: st.caption(f"Driver comparison not available: {e}")
-    pdf_button("Weekly comparison report", "weekly_cmp", lambda: PG.weekly_comparison_report(hist, wk))
-
-# ------------------------------------------------------------------ page 5: monthly report
-elif page == _general_labels["monthly"]:
-    st.header("Monthly report")
-    mt_ = HI.monthly_table(hist)
-    if mt_.empty: st.info("No dated trips."); st.stop()
-    for m_, w_ in zip(mt_.Month, mt_.Weeks):
-        if w_ < 4: st.warning(f"{m_} has {w_} week(s) of data - partial month.")
-    show(mt_); st.bar_chart(mt_.set_index("Month")[["Revenue", "Driver Payments", "Profit"]])
-    sm_ = HI.monthly_table(hist, by="state"); sm_["State"] = sm_.state.map(lambda c: STATE_NAMES.get(c, c)); st.subheader("State by month")
-    show(sm_[["Month", "State", "Weeks", "Trips", "Revenue", "Driver Payments", "Profit", "Margin %", "Avg revenue/trip"]])
-    pdf_button("Monthly report", "monthly", lambda: PG.monthly_report_pdf(hist))
-
-# ------------------------------------------------------------------ page 6: monthly comparison
-elif page == _general_labels["monthly_cmp"]:
-    st.header("Monthly comparison")
-    months = sorted(hist.month.dropna().unique())
-    if len(months) < 2: st.info("Needs two months in the history (upload the saved history CSV)."); st.stop()
-    m1 = st.selectbox("Month A", months, index=len(months) - 2); m2 = st.selectbox("Month B", months, index=len(months) - 1)
-    t, warns = HI.monthly_compare(hist, m1, m2)
-    for w_ in warns: st.warning(w_)
-    show(HI.fmt_table(t, [m1, m2, "Difference"]))
-    lf, both = HI.like_for_like(hist[hist.month == m2], hist[hist.month == m1], m2, m1)
-    if lf is not None: st.subheader("Like-for-like: states with a state report in both months (" + ", ".join(STATE_NAMES.get(s, s) for s in both) + ")"); show(HI.fmt_table(lf[["KPI", m1, m2, "Difference", "Change %"]], [m1, m2, "Difference"]))
-    st.subheader("By state"); show(HI.monthly_state_summary(hist, m1, m2))
-    pdf_button("Monthly comparison", "monthly_cmp", lambda: PG.monthly_comparison_report(hist, m1, m2))
-
-# ------------------------------------------------------------------ page 7: driver pay policy review
-elif page == _general_labels["policy"]:
-    st.header("Driver pay policy review")
-    if not has_state: st.info("Upload the state reports to review driver payments."); st.stop()
-    _book = RB.load()
-    _policy_detail, _policy_summary, _pk = SR.policy_compliance_report(rec, _book)
-    st.caption("One rule is used everywhere: COMPLIANT requires a known policy price and an equal Net Pay. NON_COMPLIANT means a real difference. NOT_VERIFIABLE means the policy or required route/mileage input is missing; it is never counted as compliant. Gross Pay = state-report revenue; Net Pay = current driver payment.")
-    _c = st.columns(7)
-    _c[0].metric("Trips checked", f"{_pk['Trips']:,}")
-    _c[1].metric("Compliant", f"{_pk['Compliant']:,}")
-    _c[2].metric("Non-compliant", f"{_pk['Non-compliant']:,}")
-    _c[3].metric("Not verifiable", f"{_pk['Not verifiable']:,}")
-    _c[4].metric("Loss from non-compliance", money(_pk['Loss']))
-    _c[5].metric("Actual margin", f"{_pk.get('Actual margin %', float('nan')):.1f}%" if pd.notna(_pk.get('Actual margin %')) else "n/a")
-    _c[6].metric("Projected margin", f"{_pk.get('Projected margin %', float('nan')):.1f}%" if pd.notna(_pk.get('Projected margin %')) else "n/a")
-    st.subheader("Policy compliance by state")
-    show(_policy_summary, title="Policy compliance by state")
-    st.subheader("Trip-by-trip policy decision")
-    show(_policy_detail, 500, title="Trip-by-trip policy compliance")
-    _non = _policy_detail[_policy_detail.Status == "NON_COMPLIANT"] if len(_policy_detail) else _policy_detail
-    if len(_non):
-        with st.expander(f"Non-compliant trips ({len(_non):,})", expanded=True): show(_non, 500)
-    _nv = _policy_detail[_policy_detail.Status == "NOT_VERIFIABLE"] if len(_policy_detail) else _policy_detail
-    if len(_nv):
-        with st.expander(f"Not verifiable - not counted as compliant ({len(_nv):,})"): show(_nv, 500)
-    with st.expander("Pay policy table (every route with a stable policy)"): show(SR.pay_policy_table(_book), 400)
-    _bs, _bd = PP.band_check(rec, _book)
-    if len(_bs):
-        st.subheader("Driver pay vs the official mile-band policy (Northern / Southern California, New Mexico, Oregon)")
-        st.caption("Bands per city come from the price PDFs. Trips with a different pay that is listed in the price list are approved exceptions; long trips and Sacramento are approved per trip by management.")
-        show(_bs)
-        _bad = _bd[_bd.Status.str.startswith(("ABOVE", "BELOW", "Long trip: needs", "ZERO", "Sacramento: pay NOT", "City not"))]
-        with st.expander(f"Trips that need review ({len(_bad):,})", expanded=len(_bad) > 0): show(_bad, 400)
-        with st.expander("Mile bands"): show(PP.bands_table())
-    st.download_button("⬇️ Excel (pay policy review)", EG.build_workbook({"Policy compliance": _policy_summary, "Trip decisions": _policy_detail, "Non-compliant": _non, "Not verifiable": _nv, "Pay policy": SR.pay_policy_table(_book), "N.CA mile bands": _bs, "N.CA band detail": _bd}), "Pay_Policy_Review.xlsx", XLSX)
-    pdf_button("Driver pay policy review", "paypol", lambda: PG.pay_policy_report(rec, _book))
+def state_from_filename(name):
+    base = re.sub(r"\.[^.]+$", "", str(name))
+    key = re.sub(r"[^A-Za-z]", "", base).upper()
+    if key in STATE_ALIASES:
+        return STATE_ALIASES[key]
+    for alias, val in STATE_ALIASES.items():
+        if alias in key:
+            return val
+    return (re.sub(r"[_\s]+", " ", base).strip().upper() or "STATE")
 
 
-# ------------------------------------------------------------------ page 8: full report per state
-elif page == "8) Full report per state":
-    st.header("Full report per state")
-    st.caption("One compact management report per state, downloadable as a 3-page maximum PDF or an Excel file. It includes financial totals, all-driver performance, grouped price differences and policy results; trip-level details remain in the Excel/detail views.")
-    import state_view as SV
-    codes_ = PG.report_states(main, rec); _b8 = RB.load()
-    if ss.get("state_pick") not in codes_: ss["state_pick"] = codes_[0] if codes_ else None
-    st.caption("Click a state: its report opens on the screen (and can be downloaded as PDF or Excel).")
-    _cols = st.columns(max(len(codes_), 1))
-    for _c, _code in zip(_cols, codes_):
-        if _c.button(STATE_NAMES.get(_code, _code), key=f"stbtn_{_code}", use_container_width=True, type="primary" if ss.get("state_pick") == _code else "secondary"): ss["state_pick"] = _code
-    if ss.get("state_pick"):
-        st.divider(); SV.render(ss["state_pick"], main, rec, hist, _b8, ak_rate, err_price, show)
-    st.divider()
-    if st.button("Generate ZIP with all states", key="gen_zip"): ss["zip_all"] = PG.all_states_zip(main, rec, hist, _b8, ak_rate, err_price)
-    if ss.get("zip_all"): st.download_button("⬇️ Download ZIP: all states", ss["zip_all"], "All_States_Full_Reports.zip", "application/zip", key="dl_zip")
+# Company / aggregate markers that mean the filename is NOT a single state
+# (e.g. "Beyond Transportation IL INC." is the company, not Illinois; the
+# "ALL_STATES" / "WEEKLY" master is multi-state and handled by its sheets).
+FILE_NON_STATE = ("inc", "beyond", "transport", "all state", "allstate",
+                  "all_state", "allstates", "weekly", "friist", "first")
 
-elif page == _general_labels["driver"]:
-    st.header("Driver report")
-    st.caption("Pick a driver: every trip of his from the uploaded reports (provider price, state-report revenue and pay, differences, pay policy), as a PDF or Excel file.")
-    import excel_generator as EG
-    _rs = rec[rec.driver.fillna("").ne("")]
-    _stp = st.selectbox("State", ["All states"] + sorted({STATE_NAMES.get(c, c) for c in _rs.state.dropna().unique()}))
-    _pool = _rs if _stp == "All states" else _rs[_rs.state.map(lambda c: STATE_NAMES.get(c, c)) == _stp]
-    _names = sorted({str(x).strip() for x in _pool.driver}, key=lambda x: x.lower())
-    _drv = st.selectbox("Driver", _names)
-    if _drv:
-        _b9 = RB.load(); _t, _k = PG.driver_trips(rec, main, _drv, _b9, ak_rate, err_price)
-        if _t.empty: st.info("No trips for this driver.")
+
+def first_file_state(name):
+    """If a First file clearly belongs to ONE state (e.g. Alaska_first.xlsx),
+    return that state code; otherwise None (don't force a state)."""
+    base = re.sub(r"\.[^.]+$", "", str(name)).lower()
+    scan = base
+    for w in FILE_NON_STATE:
+        scan = scan.replace(w, " ")
+    key = re.sub(r"[^a-z]", "", scan).upper()
+    if key in STATE_ALIASES:
+        return STATE_ALIASES[key]
+    for alias, val in STATE_ALIASES.items():
+        if len(alias) >= 3 and alias in key:
+            return val
+    return None
+
+def find_col(cols, *keys):
+    low = {re.sub(r"\s+", "", str(c)).lower(): c for c in cols}
+    for k in keys:
+        kk = re.sub(r"\s+", "", k).lower()
+        if kk in low:
+            return low[kk]
+    for k in keys:
+        kk = re.sub(r"\s+", "", k).lower()
+        for lc, orig in low.items():
+            if kk and kk in lc:
+                return orig
+    return None
+
+def money(x):
+    try:
+        return f"${x:,.0f}"
+    except Exception:
+        return "-"
+
+def numeric_amount(values):
+    """Parse numeric and currency cells consistently across First/state exports."""
+    if isinstance(values, pd.Series):
+        text = values.astype(str).str.strip()
+        negative = text.str.match(r"^\(.*\)$")
+        cleaned = text.str.replace(r"[$,]", "", regex=True).str.replace("(", "", regex=False).str.replace(")", "", regex=False)
+        result = pd.to_numeric(cleaned, errors="coerce")
+        return result.where(~negative, -result)
+    text = str(values).strip().replace("$", "").replace(",", "")
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1]
+    return pd.to_numeric(text, errors="coerce")
+
+
+def first_non_trip(driver, trip):
+    text = f"{driver or ''} {trip or ''}"
+    # In First trip names, (M) means a normal morning/route variant.
+    # Only explicit MO/MON/MONITOR markers are non-trip operational rows.
+    return bool(re.search(r"(?:\(\s*(?:MO|MON|MONITOR)\s*\)|\bMONITOR\b)", text, re.I))
+
+# ----------------------------- readers -----------------------------
+def _clean_driver(df):
+    df = df[df["driver"].ne("")]
+    df = df[df["driver"].ne("nan")]
+    return df
+
+@st.cache_data(show_spinner=False)
+def read_first(file_bytes, fname):
+    """Read a First report. Pick the TRIP-LEVEL sheet (SP ITEMIZED REPORT),
+    never an aggregated summary sheet, so trip counts and NET PAY are the real
+    per-trip cash. Returns per-trip df:
+       driver, driver_disp, net (First paid), trip, miles, monitor."""
+    xl = pd.ExcelFile(io.BytesIO(file_bytes))
+    best, best_key = None, (-1, -1, "")
+    for sh in xl.sheet_names:
+        df = xl.parse(sh)
+        df.columns = [str(c).strip() for c in df.columns]
+        dn = find_col(df.columns, "DRIVER NAME", "DRIVER")
+        npc = find_col(df.columns, "NET PAY", "NETPAY")
+        if not (dn and npc):
+            continue
+        tn = find_col(df.columns, "TRIP NAME", "TRIP")
+        mi = find_col(df.columns, "TOTAL MILES", "MILES")
+        tc = find_col(df.columns, "TRIP CODE")
+        dt = find_col(df.columns, "DATE", "TRIP DATE")
+        # prefer the itemized trip-level sheet over any aggregated sheet
+        name = str(sh).lower()
+        if "itemized" in name:
+            score = 3
+        elif tn and (tc or dt):
+            score = 2
         else:
-            _c = st.columns(5)
-            for _col, _lab in zip(_c, ["Trips", "Provider paid", "State report revenue", "Driver pay", "Profit"]):
-                _v = _k.get(_lab); _col.metric(_lab, f"{int(_v):,}" if _lab == "Trips" else money(_v))
-            show(_t, 500)
-            _fn = "driver_" + "".join(ch if ch.isalnum() else "_" for ch in _drv)[:40]
-            _d1, _d2 = st.columns(2)
-            _d1.download_button("⬇️ Download PDF", PG.driver_trip_report(rec, main, _drv, _b9, ak_rate, err_price), f"{_fn}.pdf", "application/pdf", key="drv_pdf", use_container_width=True, type="primary")
-            _d2.download_button("⬇️ Download Excel", EG.build_workbook({"Driver trips": _t}), f"{_fn}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="drv_xls", use_container_width=True)
+            score = 1
+        out = pd.DataFrame({
+            "driver": df[dn].map(norm_name),
+            "driver_disp": df[dn].astype(str).str.strip(),
+            "net": numeric_amount(df[npc]),
+            "trip": df[tn].astype(str) if tn else "",
+            "trip_code": df[tc].astype(str) if tc else "",
+            "trip_date": df[dt].astype(str) if dt else "",
+            "miles": numeric_amount(df[mi]) if mi else 0,
+        })
+        # First reports vary by export: city may be in Trip Name, District,
+        # pickup/drop-off, company, or location columns. Combine all available
+        # route fields so classification is based on the trip itself first.
+        route_parts = [out["trip"].astype(str)]
+        for alias in ("DISTRICT", "CITY", "LOCATION", "PICKUP", "PICK UP",
+                      "DROP OFF", "DROPOFF", "ORIGIN", "DESTINATION", "COMPANY"):
+            col = find_col(df.columns, alias)
+            if col and col != tn:
+                route_parts.append(df[col].astype(str).reset_index(drop=True))
+        out["route_text"] = pd.Series(route_parts[0], index=out.index).fillna("")
+        for part in route_parts[1:]:
+            out["route_text"] = out["route_text"] + " | " + part.to_numpy(dtype=str)
+        out["route_state"] = out["route_text"].map(state_from_route)
+        out = out.dropna(subset=["net"])
+        out = _clean_driver(out)
+        out = out[~out["driver"].isin(SUMMARY_NAMES)]
+        key = (score, len(out))
+        if key > best_key[:2]:
+            best_key, best = (key[0], key[1], sh), out
+    if best is None:
+        return pd.DataFrame(columns=["driver", "driver_disp", "net", "trip", "trip_code", "trip_date", "miles", "monitor"])
+    best = best.copy()
+    best["adjustment"] = (
+        best["net"].lt(0) &
+        best["trip_code"].fillna("").astype(str).str.strip().isin(["", "nan", "None"])
+    )
+    best["monitor"] = [first_non_trip(d, t) for d, t in zip(best["driver_disp"], best["trip"])]
+    # Financial adjustments stay in First Paid, but they are not trips.
+    best["monitor"] = best["monitor"] | best["adjustment"]
+    best["source"] = fname
+    best["source_sheet"] = best_key[2] if len(best_key) > 2 else ""
+    best["first_row_key"] = (best["trip_code"].fillna("").astype(str).str.strip() + "|" +
+                              best["trip_date"].fillna("").astype(str).str.strip() + "|" +
+                              best["driver"].fillna("").astype(str) + "|" +
+                              best["trip"].fillna("").astype(str).str.strip() + "|" +
+                              best["net"].round(2).astype(str))
+    return best
+
+@st.cache_data(show_spinner=False)
+def read_state(file_bytes, fname, forced_code=None):
+    """Read a state reference file. Returns (state_code, per-trip df:
+       driver, driver_disp, contract, driverpay, state)."""
+    xl = pd.ExcelFile(io.BytesIO(file_bytes))
+    best = None
+    best_report_contract_total = None
+    best_report_pay_total = None
+    for sh in xl.sheet_names:
+        df = xl.parse(sh)
+        df.columns = [str(c).strip() for c in df.columns]
+        dn = find_col(df.columns, "DRIVER NAME", "DRIVER")
+        rc = find_col(df.columns, "revenue")
+        pc = find_col(df.columns, "PAY", "payment")
+        if not (dn and rc and pc):
+            continue
+        raw_contract = pd.to_numeric(df[rc], errors="coerce")
+        raw_pay = pd.to_numeric(df[pc], errors="coerce")
+        raw_driver = df[dn].astype(str).str.strip()
+        # State reports often end with an official total row: blank driver +
+        # Revenue/Payment totals. Read it explicitly; do not treat it as a trip.
+        total_mask = raw_driver.isin(["", "nan", "None"]) & (raw_contract.notna() | raw_pay.notna())
+        report_contract_total = float(raw_contract[total_mask].dropna().iloc[-1]) if raw_contract[total_mask].notna().any() else None
+        report_pay_total = float(raw_pay[total_mask].dropna().iloc[-1]) if raw_pay[total_mask].notna().any() else None
+        out = pd.DataFrame({
+            "driver": df[dn].map(norm_name),
+            "driver_disp": df[dn].astype(str).str.strip(),
+            "contract": raw_contract,
+            "driverpay": raw_pay,
+        }).dropna(subset=["driver"])
+        out = _clean_driver(out)
+        out = out[~out["driver"].isin(SUMMARY_NAMES)]
+        out = out.dropna(subset=["contract", "driverpay"], how="all")
+        # Monitor rows are operational labels, not payable trips. Keep MO rows
+        # because the state report's numbered run count includes them.
+        out["monitor"] = out["driver_disp"].astype(str).str.contains(r"\(\s*MONITOR\s*\)", case=False, regex=True)
+        out = out[~out["monitor"]].copy()
+        if best is None or len(out) > len(best):
+            best = out
+            best_report_contract_total = report_contract_total
+            best_report_pay_total = report_pay_total
+    code = forced_code or state_from_filename(fname)
+    # Sacramento and Monterey are reporting locations inside North California,
+    # never standalone states. Normalize both uploaded and filename-derived codes.
+    code = {"SAC": "N.CA", "MON": "N.CA", "SACRAMENTO": "N.CA",
+            "MONTEREY": "N.CA"}.get(str(code).upper(), code)
+    if best is None:
+        best = pd.DataFrame(columns=["driver", "driver_disp", "contract", "driverpay"])
+    best = best.copy()
+    best["contract"] = best["contract"].fillna(0.0)
+    best["driverpay"] = best["driverpay"].fillna(0.0)
+    # Carry official report totals on every detail row so downstream summaries
+    # use one authoritative total instead of accidentally summing a duplicated
+    # or rounded detail line.
+    best["report_contract_total"] = best_report_contract_total
+    best["report_pay_total"] = best_report_pay_total
+    best["state"] = code
+    return code, best
+
+# Sheet-name -> state rules. The master First workbook carries one summary
+# sheet per state (e.g. "NM Summary by Tahir", "North CA Summary by Hadeel",
+# "RS&AZ Summary by George", "IL Summary by Neama", "OR Summary by Mansour",
+# "CrossBorder Summary by Nancy"). We read those to learn which driver belongs
+# to which state - straight from the First report, no extra files needed.
+SHEET_STATE_RULES = [
+    ("crossborder", "AK"), ("alaska", "AK"),
+    ("new mexico", "NM"), ("nm ", "NM"), ("nm_", "NM"), (" nm", "NM"),
+    ("north ca", "N.CA"), ("northern ca", "N.CA"), ("n.ca", "N.CA"),
+    ("sacramento", "N.CA"), ("monterey", "N.CA"),
+    ("rs&az", "S.CA"), ("rs & az", "S.CA"), ("riverside", "S.CA"),
+    ("arizona", "S.CA"), ("south ca", "S.CA"), ("s.ca", "S.CA"),
+    ("oregon", "OR"), ("or ", "OR"), ("or_", "OR"),
+    ("illinois", "IL"), ("il ", "IL"), ("il_", "IL"),
+]
+
+
+def sheet_state(name):
+    n = " " + re.sub(r"\s+", " ", str(name)).strip().lower() + " "
+    for kw, code in SHEET_STATE_RULES:
+        if kw in n:
+            return code
+    return None
+
+
+@st.cache_data(show_spinner=False)
+def read_first_statemap(file_bytes, fname):
+    """Build a driver -> state map from the per-state summary/detail sheets
+    that live INSIDE the First workbook. Returns {driver_norm: state_code}."""
+    dmap = {}
+    try:
+        xl = pd.ExcelFile(io.BytesIO(file_bytes))
+    except Exception:
+        return dmap
+    for sh in xl.sheet_names:
+        code = sheet_state(sh)
+        if not code:
+            continue
+        try:
+            df = xl.parse(sh)
+        except Exception:
+            continue
+        df.columns = [str(c).strip() for c in df.columns]
+        dn = find_col(df.columns, "DRIVER NAME", "DRIVER", "Name")
+        if not dn:
+            continue
+        for v in df[dn].dropna().map(norm_name):
+            if v and v not in SUMMARY_NAMES:
+                dmap.setdefault(v, code)
+    return dmap
+
+
+# ----------------------------- analytics -----------------------------
+def classify(first_df, state_df, embedded_map=None):
+    # Priority: explicit city/route in First > First embedded state sheet >
+    # supplied driver/location map > state-file driver map > Unassigned.
+    dmap = dict(LOCATION_DRIVER_STATE)
+    dmap.update(embedded_map or {})
+    for _, r in state_df.iterrows():
+        dmap.setdefault(r["driver"], r["state"])
+    first_df = first_df.copy()
+    first_df["state_from_driver"] = first_df["driver"].map(dmap)
+    route = first_df.get("route_state", pd.Series(index=first_df.index, dtype=object))
+    first_df["state"] = route.combine_first(first_df["state_from_driver"]).fillna("Unassigned")
+    return first_df
+
+def state_totals(first_df, state_df, code):
+    f = first_df[first_df["state"] == code]
+    s = state_df[state_df["state"] == code]
+    runs = int((~f["monitor"]).sum()) if len(f) else 0
+    first_paid = float(f["net"].sum())
+    official_contract = pd.to_numeric(s.get("report_contract_total", pd.Series(dtype=float)), errors="coerce").dropna()
+    official_pay = pd.to_numeric(s.get("report_pay_total", pd.Series(dtype=float)), errors="coerce").dropna()
+    contract = float(official_contract.iloc[0]) if len(official_contract) else float(s["contract"].sum())
+    driverpay = float(official_pay.iloc[0]) if len(official_pay) else float(s["driverpay"].sum())
+    gap = contract - first_paid
+    profit = contract - driverpay
+    margin = (profit / contract * 100.0) if contract else 0.0
+    return {
+        "State": code, "First Trips": runs, "State Trips": int(len(s)),
+        "First Paid": first_paid,
+        "Contract Revenue": contract, "Revenue Gap": gap,
+        "Driver Pay": driverpay, "Profit": profit, "Margin %": round(margin, 1),
+    }
+
+# Agreed-rate rules that come straight from the First report (no price file
+# needed). Alaska cross-border: First pays $42.50 per trip but the agreed
+# rate is $45.00, so every $42.50 trip is underpaid by $2.50 and First owes
+# (number of $42.50 trips) x $2.50.
+UNDERPAY_RULES = {
+    "AK": {"paid": 42.50, "agreed": 45.00},
+}
+
+
+def underpay_analysis(first_df, code):
+    """For states with an agreed-rate rule, count trips paid at the underpaid
+    rate and compute what First still owes."""
+    rule = UNDERPAY_RULES.get(code)
+    if not rule:
+        return None
+    f = first_df[first_df["state"] == code]
+    if not len(f):
+        return None
+    paid, agreed = rule["paid"], rule["agreed"]
+    per = round(agreed - paid, 2)
+    hit = f[f["net"].round(2) == round(paid, 2)]
+    n = int(len(hit))
+    mon = int(hit["monitor"].sum()) if "monitor" in hit.columns else 0
+    runs = n - mon
+    return {
+        "paid": paid, "agreed": agreed, "per": per,
+        "underpaid_trips": n,
+        "underpaid_runs": runs, "underpaid_monitors": mon,
+        "owed": round(n * per, 2), "owed_runs": round(runs * per, 2),
+        "total_trips": int(len(f)),
+    }
+
+
+def owed_table(first_df, state_df, codes):
+    """Unified 'what First still owes' per state, from BOTH mechanisms:
+      - agreed flat-rate shortfall (e.g. Alaska $42.50 paid vs $45 agreed)
+      - contract-vs-paid gap when a state price file is uploaded.
+    Automatically covers any state that shows a per-trip price difference."""
+    rows = []
+    for c in codes:
+        if c == "Unassigned":
+            continue
+        row = state_totals(first_df, state_df, c)
+        has_contract = row["Contract Revenue"] > 0
+        up = underpay_analysis(first_df, c)
+        owed = 0.0
+        basis = []
+        if has_contract and row["Revenue Gap"] > 0:
+            owed += row["Revenue Gap"]
+            basis.append("contract vs First paid")
+        if up and up["underpaid_trips"]:
+            owed += up["owed"]
+            basis.append(f"{up['underpaid_trips']} trips x {money(up['per'])} "
+                         f"({money(up['paid'])} vs {money(up['agreed'])})")
+        if owed > 0.004:
+            rows.append({
+                "State": c,
+                "Trips": int(row["First Trips"]),
+                "First Paid": round(row["First Paid"], 2),
+                "Amount Owed by First": round(owed, 2),
+                "Basis": "; ".join(basis),
+            })
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df = df.sort_values("Amount Owed by First", ascending=False).reset_index(drop=True)
+    return df
+
+
+def trips_comparison(first_df, state_df):
+    """Per-state trip-count comparison: how many trips each state price file
+    lists vs how many trips the First report has for those same drivers."""
+    rows = []
+    for code in state_df["state"].dropna().unique():
+        s = state_df[state_df["state"] == code]
+        drivers = set(s["driver"].unique())
+        f = first_df[first_df["driver"].isin(drivers)]
+        matched = sum(1 for d in drivers if d in set(first_df["driver"]))
+        rows.append({
+            "State": code,
+            "Price-File Trips": int(len(s)),
+            "First Trips": int(len(f)),
+            "Trip Difference": int(len(s) - len(f)),
+            "Price Drivers": len(drivers),
+            "Matched Drivers": matched,
+            "Unmatched Drivers": len(drivers) - matched,
+        })
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        tot = {"State": "TOTAL",
+               "Price-File Trips": int(df["Price-File Trips"].sum()),
+               "First Trips": int(df["First Trips"].sum()),
+               "Trip Difference": int(df["Trip Difference"].sum()),
+               "Price Drivers": int(df["Price Drivers"].sum()),
+               "Matched Drivers": int(df["Matched Drivers"].sum()),
+               "Unmatched Drivers": int(df["Unmatched Drivers"].sum())}
+        df = pd.concat([df, pd.DataFrame([tot])], ignore_index=True)
+    return df
+
+
+def driver_table(first_df, state_df, code):
+    f = first_df[first_df["state"] == code]
+    fg = f.groupby(["driver", "driver_disp"]).agg(
+        Runs=("monitor", lambda m: int((~m).sum())),
+        **{"First Paid": ("net", "sum")}
+    ).reset_index()
+    s = state_df[state_df["state"] == code]
+    sg = s.groupby("driver").agg(
+        **{"Contract Revenue": ("contract", "sum"), "Driver Pay": ("driverpay", "sum")}
+    ).reset_index()
+    t = fg.merge(sg, on="driver", how="outer")
+    t["driver_disp"] = t["driver_disp"].fillna(t["driver"].str.title())
+    for c in ["Runs", "First Paid", "Contract Revenue", "Driver Pay"]:
+        t[c] = pd.to_numeric(t.get(c), errors="coerce").fillna(0.0)
+    t["Revenue Gap"] = t["Contract Revenue"] - t["First Paid"]
+    t["Profit"] = t["Contract Revenue"] - t["Driver Pay"]
+    t["Margin %"] = t.apply(
+        lambda r: round(r["Profit"] / r["Contract Revenue"] * 100, 1) if r["Contract Revenue"] else 0.0,
+        axis=1,
+    )
+    # non-compliant = Beyond loses money on the driver (First paid below driver pay)
+    t["Flag"] = ""
+    nofirst = (t["First Paid"].le(0)) & (t["Contract Revenue"].gt(0))
+    nocontract = (t["Contract Revenue"].le(0)) & (t["First Paid"].gt(0))
+    loss = (t["First Paid"].lt(t["Driver Pay"])) & (t["First Paid"].gt(0))
+    t.loc[loss, "Flag"] = "LOSS"
+    t.loc[nocontract, "Flag"] = "NO CONTRACT"
+    t.loc[nofirst, "Flag"] = "NO FIRST MATCH"
+    t = t.rename(columns={"driver_disp": "Driver"})
+    cols = ["Driver", "Runs", "First Paid", "Contract Revenue", "Revenue Gap",
+            "Driver Pay", "Profit", "Margin %", "Flag"]
+    return t[cols].sort_values("Contract Revenue", ascending=False).reset_index(drop=True)
+
+def to_excel(frames):
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        for name, df in frames.items():
+            df.to_excel(xw, sheet_name=name[:31], index=False)
+    return buf.getvalue()
+
+
+def history_path():
+    for candidate in (Path.cwd() / ".bt_weekly_history.json",
+                      Path(tempfile.gettempdir()) / "bt_weekly_history.json"):
+        try:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            if not candidate.exists():
+                candidate.write_text("{}", encoding="utf-8")
+            return candidate
+        except OSError:
+            continue
+    return None
+
+
+def save_weekly_snapshot(summary, first_df=None, state_df=None):
+    """Save per-state First/contract/pay metrics and return prior snapshot."""
+    path = history_path()
+    if path is None or summary.empty:
+        return None
+    now = pd.Timestamp.today()
+    key = f"{int(now.isocalendar().year)}-W{int(now.isocalendar().week):02d}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        data = {}
+    previous_keys = sorted(k for k in data if k < key)
+    previous = data.get(previous_keys[-1]) if previous_keys else None
+    records = summary.to_dict("records")
+    data[key] = {
+        "saved_at": now.isoformat(),
+        "states": records,
+        "first_total_paid": round(float(first_df["net"].sum()), 2) if first_df is not None and "net" in first_df else None,
+        "first_trip_rows": int(len(first_df)) if first_df is not None else None,
+        "state_contract_total": round(float(state_df["contract"].sum()), 2) if state_df is not None and "contract" in state_df else None,
+        "state_trip_rows": int(len(state_df)) if state_df is not None else None,
+    }
+    try:
+        path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+    except OSError:
+        pass
+    return previous
+
+
+def show_weekly_change(summary, previous):
+    """Render the current-vs-previous weekly performance dashboard."""
+    st.markdown("## Weekly performance dashboard")
+    if not previous:
+        st.info('Upload the saved JSON from last week in the sidebar to activate the graphical comparison.')
+        return
+    old = pd.DataFrame(previous.get("states", []))
+    if old.empty or "State" not in old:
+        st.info('The uploaded history file does not contain a previous state snapshot yet.')
+        return
+
+    cur = summary.set_index("State").copy()
+    old = old.set_index("State").copy()
+    states = sorted(set(cur.index) | set(old.index))
+    metrics = ["First Paid", "Contract Revenue", "Revenue Gap", "Driver Pay", "Profit", "Margin %"]
+    rows = []
+    for state in states:
+        row = {"State": state}
+        for col in metrics:
+            a = pd.to_numeric(cur[col], errors="coerce").get(state, float("nan")) if col in cur else float("nan")
+            b = pd.to_numeric(old[col], errors="coerce").get(state, float("nan")) if col in old else float("nan")
+            row[f"Current {col}"] = a
+            row[f"Previous {col}"] = b
+            row[f"Change {col}"] = round(a - b, 2) if pd.notna(a) and pd.notna(b) else float("nan")
+        rows.append(row)
+    comparison = pd.DataFrame(rows)
+
+    # Headline cards: current total versus the previous saved week.
+    cards = [
+        ("First Paid", "Current First Paid", "Previous First Paid", "money"),
+        ("Contract Revenue", "Current Contract Revenue", "Previous Contract Revenue", "money"),
+        ("Revenue Gap", "Current Revenue Gap", "Previous Revenue Gap", "money"),
+        ("Profit", "Current Profit", "Previous Profit", "money"),
+        ("Margin", "Current Margin %", "Previous Margin %", "pct"),
+    ]
+    cols = st.columns(5)
+    for col, (label, current_key, previous_key, kind) in zip(cols, cards):
+        current = pd.to_numeric(comparison[current_key], errors="coerce").sum()
+        previous_total = pd.to_numeric(comparison[previous_key], errors="coerce").sum()
+        delta = current - previous_total
+        if kind == "pct":
+            # Margin is a ratio, not additive across states: use weighted total when available.
+            value = (pd.to_numeric(cur.get("Profit", pd.Series(dtype=float)), errors="coerce").sum() /
+                     pd.to_numeric(cur.get("Contract Revenue", pd.Series(dtype=float)), errors="coerce").sum() * 100
+                     if pd.to_numeric(cur.get("Contract Revenue", pd.Series(dtype=float)), errors="coerce").sum() else current)
+            prev_value = (pd.to_numeric(old.get("Profit", pd.Series(dtype=float)), errors="coerce").sum() /
+                          pd.to_numeric(old.get("Contract Revenue", pd.Series(dtype=float)), errors="coerce").sum() * 100
+                          if pd.to_numeric(old.get("Contract Revenue", pd.Series(dtype=float)), errors="coerce").sum() else previous_total)
+            kpi(col, label, f"{value:.1f}%", f"previous {prev_value:.1f}% · change {value-prev_value:+.1f} pts",
+                "good" if value >= prev_value else "bad")
+        else:
+            kpi(col, label, money(current), f"previous {money(previous_total)} · change {money(delta)}",
+                "good" if delta >= 0 else "bad")
+
+    st.markdown("### State performance: current vs previous")
+    chart_cols = ["Current First Paid", "Previous First Paid", "Current Contract Revenue", "Previous Contract Revenue"]
+    chart = comparison.set_index("State")[chart_cols].fillna(0)
+    st.bar_chart(chart, height=360)
+
+    st.markdown("### Profit and revenue-gap movement by state")
+    movement = comparison.set_index("State")[["Current Profit", "Previous Profit", "Current Revenue Gap", "Previous Revenue Gap"]].fillna(0)
+    st.bar_chart(movement, height=340)
+
+    st.markdown("### Biggest changes this week")
+    ranking = comparison[["State", "Change First Paid", "Change Contract Revenue", "Change Revenue Gap", "Change Profit", "Change Margin %"]].copy()
+    ranking["Total movement"] = ranking[["Change First Paid", "Change Contract Revenue", "Change Profit"]].abs().sum(axis=1)
+    ranking = ranking.sort_values("Total movement", ascending=False)
+    # Remove the final helper column from the displayed report as requested.
+    ranking = ranking.drop(columns=["Total movement"])
+    st.dataframe(ranking, use_container_width=True, hide_index=True)
+
+    st.download_button(
+        "Download weekly comparison (Excel)",
+        data=to_excel({"Weekly Comparison": ranking}),
+        file_name="BT_weekly_comparison.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+def dedupe_first_rows(first_df):
+    """Remove exact duplicate First rows created by uploading the same export twice.
+    Do not dedupe blank-key rows; those require manual review."""
+    df = first_df.copy()
+    if df.empty or "first_row_key" not in df.columns:
+        return df, 0
+    key = df["first_row_key"].astype(str)
+    valid = key.str.replace("|", "", regex=False).ne("")
+    before = len(df)
+    keep = ~valid | ~df.loc[valid, "first_row_key"].duplicated(keep="first").reindex(df.index, fill_value=False)
+    # safer aligned implementation
+    dup = df["first_row_key"].duplicated(keep="first") & valid
+    df = df.loc[~dup].copy()
+    return df, before - len(df)
+
+# ----------------------------- UI -----------------------------
+STATE_UPLOAD_ORDER = [
+    ('AK', 'Alaska'),
+    ('N.CA', 'North California (includes Sacramento & Monterey)'),
+    ('S.CA', 'South California / Riverside & Arizona'),
+    ('AZ', 'Arizona'), ('OR', 'Oregon'), ('IL', 'Illinois'),
+    ('NM', 'New Mexico'), ('NE', 'Nebraska'),
+]
+def kpi(col, label, value, sub="", cls=""):
+    col.markdown(
+        f'<div class="kpi"><div class="lbl">{label}</div>'
+        f'<div class="val {cls}">{value}</div>'
+        f'<div class="sub">{sub}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+st.title("Hatem's B.T. Analyzer")
+st.caption("Weekly financial control center · First vs contract revenue · state compliance")
+
+with st.sidebar:
+    st.markdown('''<div class="brand"><div class="brand-title">🚐 Hatem's B.T. Analyzer</div><div class="brand-sub">Beyond Transportation · weekly financial control</div></div>''', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">1 · First reports</div>', unsafe_allow_html=True)
+    first_files = st.file_uploader(
+        'First / SP ITEMIZED reports (NET PAY = what First paid)',
+        type=['xlsx', 'xls'], accept_multiple_files=True, key='first')
+    st.markdown('<div class="section-title">2 · Ever Driven / state reports</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sidebar-note">Revenue = contract price · PAY = driver payment · NET PAY = First payment</div>', unsafe_allow_html=True)
+    all_state_files = st.file_uploader(
+        'Upload all state reports together', type=['xlsx', 'xls'],
+        accept_multiple_files=True, key='state_all')
+    state_inputs = []
+    with st.expander('Upload one report per state', expanded=True):
+        for code, label in STATE_UPLOAD_ORDER:
+            files = st.file_uploader(label, type=['xlsx', 'xls'],
+                                     accept_multiple_files=True, key=f'state_{code}')
+            for file_obj in files or []:
+                state_inputs.append((file_obj, code))
+    for file_obj in all_state_files or []:
+        state_inputs.append((file_obj, None))
+
+    st.markdown('<div class="section-title">3 · Weekly history</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sidebar-note">Upload last week’s history JSON before analysis. After analysis, download the updated file and keep it for next week.</div>', unsafe_allow_html=True)
+    history_file = st.file_uploader('Upload saved weekly history', type=['json'], key='history_up')
+
+if not first_files:
+    st.info("Upload at least one First report to begin. Each state's trips and "
+            "revenue (First Paid) are read straight from the First report. Add "
+            "the state price reference files only if you also want contract "
+            "revenue, the revenue gap and profit.")
+    st.stop()
+
+# Restore the previous saved weeks when the app is running on a stateless host.
+if history_file is not None:
+    try:
+        hp = history_path()
+        hp.write_bytes(history_file.getvalue())
+        st.sidebar.success('Weekly history restored')
+    except Exception as exc:
+        st.sidebar.error(f'History file could not be loaded: {exc}')
+
+first_parts = [read_first(f.getvalue(), f.name) for f in first_files]
+first_all = pd.concat(first_parts, ignore_index=True) if first_parts else pd.DataFrame()
+first_all, duplicate_first_rows = dedupe_first_rows(first_all)
+
+# driver -> state map read from the per-state sheets inside the First workbook(s)
+embedded_map = {}
+for f in first_files:
+    embedded_map.update(read_first_statemap(f.getvalue(), f.name))
+
+state_frames, state_codes = [], []
+seen_state_files = set()
+for f, forced_code in state_inputs:
+    if f.name in seen_state_files:
+        continue
+    seen_state_files.add(f.name)
+    code, sdf = read_state(f.getvalue(), f.name, forced_code=forced_code)
+    state_frames.append(sdf)
+    if code not in state_codes:
+        state_codes.append(code)
+state_all = (pd.concat(state_frames, ignore_index=True)
+             if state_frames else
+             pd.DataFrame(columns=["driver", "driver_disp", "contract", "driverpay", "state"]))
+
+first_all = classify(first_all, state_all, embedded_map)
+
+# Filename fallback:
+# A First file that clearly belongs to ONE state (e.g.
+# Alaska_first.xlsx) classifies its still-unassigned trips to that state.
+file_state = {f.name: first_file_state(f.name) for f in first_files}
+if "source" in first_all.columns:
+    mask = first_all["state"].eq("Unassigned")
+    fb = first_all.loc[mask, "source"].map(lambda s: file_state.get(s) or "Unassigned")
+    first_all.loc[mask, "state"] = fb
+
+with st.sidebar.expander("First reader diagnostics", expanded=False):
+    st.write({
+        "First rows read": int(len(first_all)),
+        "First non-monitor trips": int((~first_all["monitor"]).sum()) if "monitor" in first_all else 0,
+        "Financial adjustment rows": int(first_all["adjustment"].sum()) if "adjustment" in first_all else 0,
+        "Adjustment amount included in First Paid": money(first_all.loc[first_all["adjustment"], "net"].sum()) if "adjustment" in first_all else "$0",
+        "Exact duplicate rows removed": int(duplicate_first_rows),
+        "Files uploaded": int(len(first_files)),
+    })
+    diag = (first_all.assign(Trips=lambda x: (~x["monitor"]).astype(int))
+            .groupby("state", dropna=False).agg(
+                Trips=("Trips", "sum"),
+                FirstPaid=("net", "sum"),
+                Rows=("net", "size"))
+            .reset_index().rename(columns={"state": "State"}))
+    st.dataframe(diag, use_container_width=True, hide_index=True)
+
+present_codes = state_codes + [c for c in first_all["state"].unique()
+                               if c not in state_codes and c != "Unassigned"]
+if (first_all["state"] == "Unassigned").any():
+    present_codes = present_codes + ["Unassigned"]
+
+summary = pd.DataFrame([state_totals(first_all, state_all, c)
+                        for c in present_codes if c != "Unassigned"])
+previous_snapshot = save_weekly_snapshot(summary, first_all, state_all)
+history_for_download = history_path()
+if history_for_download is not None:
+    st.sidebar.download_button(
+        'Download updated weekly history',
+        data=history_for_download.read_bytes(),
+        file_name='bt_weekly_history.json',
+        mime='application/json',
+        use_container_width=True,
+    )
+
+STATE_LABELS = {
+    "AK": "Alaska", "N.CA": "North California", "S.CA": "South California",
+    "AZ": "Arizona", "OR": "Oregon", "IL": "Illinois", "NM": "New Mexico",
+    "NE": "Nebraska", "Unassigned": "Unassigned"
+}
+view_labels = {
+    "📊  Consolidated Dashboard": "Consolidated Report",
+    "🧾  First Report Only": "First Report Only",
+    "💰  Amounts owed by First": "Amounts Owed by First",
+    "🔎  Trips comparison": "Trips Comparison",
+}
+for code in present_codes:
+    view_labels[f"📍  {STATE_LABELS.get(code, code)}"] = code
+selected_view = st.sidebar.radio("Navigation", list(view_labels), key="view_nav")
+view = view_labels[selected_view]
+
+def first_only_report(first_df, state_df):
+    """First-only reconciliation view. It never replaces state contract revenue."""
+    work = first_df.copy()
+    work["Trip Count"] = (~work["monitor"]).astype(int)
+    summary = work.groupby("state", dropna=False).agg(
+        **{"First Trips": ("Trip Count", "sum"),
+           "First Paid": ("net", "sum"),
+           "First Drivers": ("driver", "nunique")}
+    ).reset_index().rename(columns={"state": "State"})
+    summary["Average First Pay"] = summary["First Paid"] / summary["First Trips"].replace(0, pd.NA)
+    summary["Average First Pay"] = summary["Average First Pay"].fillna(0).round(2)
+    if not state_df.empty:
+        state_summary = state_df.groupby("state").agg(
+            **{"State Revenue": ("contract", "sum"), "State Report Trips": ("driver", "size")}
+        ).reset_index().rename(columns={"state": "State"})
+        if "report_contract_total" in state_df.columns:
+            official = (state_df.dropna(subset=["report_contract_total"])
+                        .groupby("state")["report_contract_total"].first()
+                        .rename("State Revenue"))
+            state_summary = state_summary.drop(columns=["State Revenue"]).join(official, on="State")
+            state_summary["State Revenue"] = state_summary["State Revenue"].fillna(0)
+        summary = summary.merge(state_summary, on="State", how="outer")
+        summary["First Paid"] = summary["First Paid"].fillna(0)
+        summary["First Trips"] = summary["First Trips"].fillna(0).astype(int)
+        summary["State Revenue"] = summary["State Revenue"].fillna(0)
+        summary["State Report Trips"] = summary["State Report Trips"].fillna(0).astype(int)
+        summary["Revenue Coverage Difference"] = (summary["State Revenue"] - summary["First Paid"]).round(2)
+        summary["Trip Coverage Difference"] = summary["State Report Trips"] - summary["First Trips"]
+    # Keep the independent First fields first; no hidden replacement of First by state revenue.
+    summary = summary.sort_values("First Paid", ascending=False).reset_index(drop=True)
+    detail_cols = ["state", "driver_disp", "trip", "miles", "net", "monitor"]
+    detail = work[[c for c in detail_cols if c in work.columns]].copy()
+    detail = detail.rename(columns={"state": "State", "driver_disp": "Driver", "trip": "Trip", "miles": "Miles", "net": "First Net Pay", "monitor": "Monitor"})
+    return summary, detail
+
+
+def render_first_only(first_df, state_df):
+    st.subheader("First Report Only")
+    st.caption("This page is the independent First view. First Paid comes only from the First report's NET PAY column; state contract revenue is shown separately only for reconciliation.")
+    first_summary, first_detail = first_only_report(first_df, state_df)
+    total_trips = int(first_summary["First Trips"].sum()) if not first_summary.empty else 0
+    total_paid = float(first_summary["First Paid"].sum()) if not first_summary.empty else 0.0
+    a, b, c = st.columns(3)
+    kpi(a, "First Trips", f"{total_trips:,}")
+    kpi(b, "First Paid / NET PAY", money(total_paid), "read only from First")
+    kpi(c, "States detected", f"{len(first_summary):,}")
+
+    st.markdown("### First revenue by state")
+    display_cols = ["State", "First Trips", "First Paid", "First Drivers", "Average First Pay"]
+    if "State Revenue" in first_summary.columns:
+        display_cols += ["State Revenue", "Revenue Coverage Difference", "Trip Coverage Difference"]
+    display_cols = [c for c in display_cols if c in first_summary.columns]
+    st.dataframe(fmt_money_cols(first_summary[display_cols], ["First Paid", "Average First Pay", "State Revenue", "Revenue Coverage Difference"]), use_container_width=True, hide_index=True)
+    st.bar_chart(first_summary.set_index("State")[["First Paid"]], height=320)
+
+    if "State Revenue" in first_summary.columns:
+        st.info("Coverage difference = State Report Revenue − First Paid. A positive amount means the state report contains more contract revenue than the First rows currently classified for that state; it is a reconciliation difference, not an automatic claim until trips are matched.")
+        st.markdown("### First vs state-report coverage")
+        cov = first_summary.set_index("State")[["First Paid", "State Revenue"]].fillna(0)
+        st.bar_chart(cov, height=320)
+
+    st.markdown("### Download First report for reference")
+    # Exclude the technical source column from the user-facing report.
+    download_detail = first_detail.drop(columns=["Source"], errors="ignore")
+    download_summary = first_summary.drop(columns=["Trip Coverage Difference"], errors="ignore")
+    st.download_button("Download First-only Excel report", data=to_excel({"First Summary": download_summary, "First Detail": download_detail}), file_name="BT_First_only_report.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+# ----------------------------- rendering -----------------------------
+def fmt_money_cols(df, cols):
+    out = df.copy()
+    for c in cols:
+        if c in out.columns:
+            out[c] = out[c].map(money)
+    return out
+
+MONEY_COLS = ["First Paid", "Contract Revenue", "Revenue Gap", "Driver Pay", "Profit"]
+
+if view == "First Report Only":
+    render_first_only(first_all, state_all)
+
+elif view == "Consolidated Report":
+    st.subheader("Consolidated Report - all states")
+    owed_all = owed_table(first_all, state_all, present_codes)
+    if not owed_all.empty:
+        total_owed = float(owed_all["Amount Owed by First"].sum())
+        states_list = ", ".join(
+            f"{s} ({money(a)})" for s, a in
+            zip(owed_all["State"], owed_all["Amount Owed by First"]))
+        st.error(f"First owes a total of {money(total_owed)} across "
+                 f"{len(owed_all)} state(s) with a trip-price difference: {states_list}. "
+                 f"See the 'Amounts Owed by First' view for the full breakdown.")
+    tot_runs = int((~first_all["monitor"]).sum())
+    tot_first = float(first_all["net"].sum())
+    tot_contract = float(state_all["contract"].sum())
+    tot_pay = float(state_all["driverpay"].sum())
+    tot_gap = tot_contract - tot_first
+    tot_profit = tot_contract - tot_pay
+    tot_margin = (tot_profit / tot_contract * 100) if tot_contract else 0
+
+    c = st.columns(4)
+    kpi(c[0], "Total Trips", f"{tot_runs:,}")
+    kpi(c[1], "First Paid", money(tot_first), "cash received from First")
+    if tot_contract > 0:
+        kpi(c[2], "Contract Revenue", money(tot_contract), "what Beyond should earn")
+        kpi(c[3], "Revenue Gap", money(tot_gap),
+            "owed by First" if tot_gap >= 0 else "overpaid", "bad" if tot_gap > 0 else "good")
+    else:
+        kpi(c[2], "Contract Revenue", "-", "upload price files to see it")
+        kpi(c[3], "Revenue Gap", "-", "needs price files")
+    c = st.columns(4)
+    kpi(c[0], "Driver Pay", money(tot_pay) if tot_pay else "-")
+    kpi(c[1], "Profit", money(tot_profit) if tot_contract else "-",
+        cls="good" if tot_profit >= 0 else "bad")
+    kpi(c[2], "Margin", f"{tot_margin:.1f}%" if tot_contract else "-")
+    kpi(c[3], "States", f"{len(summary)}")
+
+    if not summary.empty:
+        st.markdown("#### Per-state summary")
+        show = summary.copy()
+        if (summary["Contract Revenue"].sum() == 0):
+            # First-only mode: contract/gap/profit need price files - hide them
+            show = show[["State", "First Trips", "First Paid"]].rename(
+                columns={"First Trips": "Trips", "First Paid": "Revenue (First Paid)"})
+            st.dataframe(fmt_money_cols(show, ["Revenue (First Paid)"]),
+                         use_container_width=True, hide_index=True)
+            st.caption("Trips and revenue are read straight from the First report. "
+                       "Upload the state price files to also get contract revenue, "
+                       "the revenue gap and profit per state.")
+            st.markdown("#### Revenue (First Paid) by state")
+            st.bar_chart(summary.set_index("State")[["First Paid"]])
+            st.markdown("#### Trips by state")
+            st.bar_chart(summary.set_index("State")[["First Trips"]])
+        else:
+            st.dataframe(fmt_money_cols(summary, MONEY_COLS), use_container_width=True, hide_index=True)
+            st.caption("Revenue Gap = Contract Revenue - First Paid. Compare 'First Trips' "
+                       "vs 'State Trips': if they differ for a state, that gap is an estimate "
+                       "(the two files don't cover the exact same trips yet).")
+            chart = summary.set_index("State")[["First Paid", "Contract Revenue"]]
+            st.markdown("#### First paid vs contract revenue by state")
+            st.bar_chart(chart)
+            st.markdown("#### Revenue gap by state (what First still owes)")
+            st.bar_chart(summary.set_index("State")[["Revenue Gap"]])
+        st.download_button(
+            "Download Excel report",
+            data=to_excel({"Consolidated": summary}),
+            file_name="BT_consolidated.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        show_weekly_change(summary, previous_snapshot)
+
+    up_rows = []
+    for c0 in present_codes:
+        up = underpay_analysis(first_all, c0)
+        if up and up["underpaid_trips"]:
+            up_rows.append({
+                "State": c0, "Agreed Rate": up["agreed"], "First Paid Rate": up["paid"],
+                "Underpaid Trips": up["underpaid_trips"], "Per Trip": up["per"],
+                "First Owes": up["owed"]})
+    if up_rows:
+        updf = pd.DataFrame(up_rows)
+        st.markdown("#### Agreed-rate check - First underpaid")
+        st.caption("Trips First paid below the agreed rate. 'First Owes' = "
+                   "underpaid trips x the per-trip shortfall.")
+        st.dataframe(fmt_money_cols(updf, ["Agreed Rate", "First Paid Rate", "Per Trip", "First Owes"]),
+                     use_container_width=True, hide_index=True)
+        st.metric("Total First owes (agreed-rate shortfall)", money(updf["First Owes"].sum()))
+
+    un = first_all[first_all["state"] == "Unassigned"]
+    if len(un):
+        st.warning(f"{len(un):,} trips ({money(un['net'].sum())} First paid) belong to drivers "
+                   f"not found in the First report's per-state sheets or any uploaded state "
+                   f"file. Make sure the First workbook includes its per-state summary sheets "
+                   f"(NM / North CA / RS&AZ / IL / OR / CrossBorder), or upload the matching "
+                   f"state file to classify them.")
+
+elif view == "Amounts Owed by First":
+    st.subheader("Amounts Owed by First - consolidated financial summary")
+    st.caption("Automatic scan of every state for a trip-price difference. A state "
+               "is listed when First paid less than agreed - either the flat agreed "
+               "rate (e.g. Alaska $45) or the contract revenue from an uploaded price "
+               "file. 'Amount Owed by First' is the shortfall it still owes Beyond.")
+    owed = owed_table(first_all, state_all, present_codes)
+    if owed.empty:
+        st.success("No trip-price difference detected. Every state's First payments "
+                   "match the agreed / contract rate on the uploaded data. (Add state "
+                   "price files to check contract-based differences too.)")
+    else:
+        total_owed = float(owed["Amount Owed by First"].sum())
+        total_paid = float(owed["First Paid"].sum())
+        c = st.columns(3)
+        kpi(c[0], "Total Owed by First", money(total_owed), "across all states", "bad")
+        kpi(c[1], "States Affected", f"{len(owed):,}")
+        kpi(c[2], "Trips Affected", f"{int(owed['Trips'].sum()):,}")
+        show = owed.copy()
+        grand = {"State": "TOTAL", "Trips": int(owed["Trips"].sum()),
+                 "First Paid": round(owed["First Paid"].sum(), 2),
+                 "Amount Owed by First": round(total_owed, 2), "Basis": ""}
+        show = pd.concat([show, pd.DataFrame([grand])], ignore_index=True)
+        st.dataframe(fmt_money_cols(show, ["First Paid", "Amount Owed by First"]),
+                     use_container_width=True, hide_index=True)
+        st.markdown("#### Amount owed by First, by state")
+        st.bar_chart(owed.set_index("State")[["Amount Owed by First"]])
+        st.download_button(
+            "Download amounts owed (Excel)",
+            data=to_excel({"Amounts Owed": show}),
+            file_name="BT_amounts_owed.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+elif view == "Trips Comparison":
+    st.subheader("Trips Comparison - price files vs First report")
+    st.caption("For each state this counts the trips listed in the price file "
+               "and the trips the First report holds for the SAME drivers. A "
+               "non-zero 'Trip Difference' means the two files don't yet cover "
+               "the exact same trips, so the revenue gap for that state is an "
+               "estimate. 'Unmatched Drivers' are in the price file but have no "
+               "matching name in First (often a spelling difference).")
+    cmp = trips_comparison(first_all, state_all)
+    if cmp.empty:
+        st.info("Upload the state price reference files to build the comparison.")
+    else:
+        tot = cmp[cmp["State"] == "TOTAL"].iloc[0]
+        c = st.columns(4)
+        kpi(c[0], "Price-File Trips", f"{int(tot['Price-File Trips']):,}")
+        kpi(c[1], "First Trips", f"{int(tot['First Trips']):,}")
+        kpi(c[2], "Trip Difference", f"{int(tot['Trip Difference']):,}",
+            "extra trips in price files", "warn" if tot['Trip Difference'] else "good")
+        kpi(c[3], "Unmatched Drivers", f"{int(tot['Unmatched Drivers']):,}",
+            "no First name match", "bad" if tot['Unmatched Drivers'] else "good")
+        st.dataframe(cmp, use_container_width=True, hide_index=True)
+        chart = cmp[cmp["State"] != "TOTAL"].set_index("State")[["Price-File Trips", "First Trips"]]
+        st.markdown("#### Trip counts by state")
+        st.bar_chart(chart)
+        st.download_button(
+            "Download trips comparison (Excel)",
+            data=to_excel({"Trips Comparison": cmp}),
+            file_name="BT_trips_comparison.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+else:
+    code = view
+    st.subheader(f"{code} - state report")
+    row = state_totals(first_all, state_all, code)
+    has_contract = row["Contract Revenue"] > 0
+    c = st.columns(4)
+    kpi(c[0], "Trips", f"{row['First Trips']:,}")
+    kpi(c[1], "First Paid", money(row["First Paid"]), "revenue from First")
+    if has_contract:
+        kpi(c[2], "Contract Revenue", money(row["Contract Revenue"]))
+        kpi(c[3], "Revenue Gap", money(row["Revenue Gap"]),
+            "owed by First" if row["Revenue Gap"] >= 0 else "overpaid",
+            "bad" if row["Revenue Gap"] > 0 else "good")
+        c = st.columns(3)
+        kpi(c[0], "Driver Pay", money(row["Driver Pay"]))
+        kpi(c[1], "Profit", money(row["Profit"]), cls="good" if row["Profit"] >= 0 else "bad")
+        kpi(c[2], "Margin", f"{row['Margin %']}%")
+    else:
+        kpi(c[2], "Contract Revenue", "-", "upload the price file")
+        kpi(c[3], "Revenue Gap", "-", "needs the price file")
+
+    up = underpay_analysis(first_all, code)
+    if up and up["underpaid_trips"]:
+        st.markdown("#### Agreed-rate check (First underpaid)")
+        c = st.columns(4)
+        kpi(c[0], "Agreed rate", money(up["agreed"]), "per trip")
+        kpi(c[1], "First paid rate", money(up["paid"]), "per trip", "bad")
+        kpi(c[2], "Underpaid trips", f"{up['underpaid_trips']:,}",
+            f"{up['underpaid_runs']:,} runs + {up['underpaid_monitors']:,} monitor (M)")
+        kpi(c[3], "First owes", money(up["owed"]),
+            f"{up['underpaid_trips']:,} x {money(up['per'])}", "bad")
+        st.caption(
+            f"{up['underpaid_trips']:,} trips were paid {money(up['paid'])} each "
+            f"({up['underpaid_runs']:,} driving runs + {up['underpaid_monitors']:,} monitor (M) lines), "
+            f"but the agreed rate is {money(up['agreed'])}. First still owes "
+            f"{up['underpaid_trips']:,} x {money(up['per'])} = {money(up['owed'])} on all lines, "
+            f"or {money(up['owed_runs'])} if monitor lines are excluded "
+            f"({up['underpaid_runs']:,} runs x {money(up['per'])}).")
+
+    st_rows = int(row["State Trips"])
+    if code != "Unassigned" and st_rows:
+        delta = st_rows - int(row["First Trips"])
+        if delta != 0:
+            st.warning(
+                f"Reconciliation check: the {code} price file lists {st_rows} trips, "
+                f"but the First report has {int(row['First Trips'])} trips for {code}. "
+                f"That {abs(delta)}-trip difference means this gap is NOT trip-by-trip "
+                f"verified - it mixes real price differences with trips that exist in "
+                f"one file but not the other. Treat the gap as an estimate until the "
+                f"two files cover the exact same trips.")
+
+    if code == "Unassigned":
+        st.info("These drivers are not in any state price reference yet. "
+                "Upload the matching state file so their contract prices and policy load.")
+    dt = driver_table(first_all, state_all, code)
+    st.markdown("#### Driver breakdown")
+    if has_contract:
+        st.caption("Flags: LOSS = First paid below driver pay. NO FIRST MATCH = this driver "
+                   "is in the price file but not matched in the First report (contract counted, "
+                   "First paid 0 - inflates the gap, often a name spelling difference). "
+                   "NO CONTRACT = in First but missing from the price file.")
+        st.dataframe(fmt_money_cols(dt, MONEY_COLS), use_container_width=True, hide_index=True)
+    else:
+        simple = dt[["Driver", "Runs", "First Paid"]].rename(
+            columns={"First Paid": "Revenue (First Paid)"})
+        st.caption("Trips and revenue read straight from the First report. Upload the "
+                   f"{code} price file to add contract revenue, the gap and profit.")
+        st.dataframe(fmt_money_cols(simple, ["Revenue (First Paid)"]),
+                     use_container_width=True, hide_index=True)
+
+    noncompliant = dt[dt["Flag"] == "LOSS"]
+    if has_contract and len(noncompliant):
+        st.markdown(f"#### Non-compliant drivers - {len(noncompliant)} losing money "
+                    f"(First paid below driver pay)")
+        st.bar_chart(noncompliant.set_index("Driver")[["First Paid", "Driver Pay"]])
+    elif has_contract:
+        st.success("All drivers compliant - First paid covers driver pay on every driver. "
+                   "(Trip chart hidden because there are no non-compliant trips.)")
+
+    st.download_button(
+        "Download this state (Excel)",
+        data=to_excel({code: dt}),
+        file_name=f"BT_{code.replace('.', '')}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
