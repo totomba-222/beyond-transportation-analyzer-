@@ -15,7 +15,7 @@
 #   Profit      = Contract Revenue - Driver Pay
 #   Margin      = Profit / Contract Revenue
 # -------------------------------------------------------------------------
-import io, re, unicodedata, json, tempfile
+import io, re, unicodedata, json, tempfile, hashlib, shutil
 from pathlib import Path
 import pandas as pd
 import streamlit as st
@@ -725,6 +725,77 @@ def to_excel(frames):
     return buf.getvalue()
 
 
+class StoredUpload:
+    """Small UploadedFile-compatible wrapper for files restored from disk."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.name = self.path.name
+    def getvalue(self):
+        return self.path.read_bytes()
+
+
+def upload_store_dir():
+    candidates = [Path.cwd() / ".bt_upload_store", Path(tempfile.gettempdir()) / "bt_upload_store"]
+    for candidate in candidates:
+        try:
+            (candidate / "first").mkdir(parents=True, exist_ok=True)
+            (candidate / "state").mkdir(parents=True, exist_ok=True)
+            return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _safe_upload_name(name):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name))
+
+
+def persist_uploaded_files(files, category, forced_code=None):
+    """Persist the latest uploaded files. Existing same-name files are replaced."""
+    root = upload_store_dir()
+    if root is None:
+        return []
+    folder = root / category
+    saved = []
+    cleared_codes = set()
+    for f in files or []:
+        code = str(forced_code or "AUTO") if category == "state" else "FIRST"
+        # Replace prior versions once per category/state slot, not once per file.
+        if code not in cleared_codes:
+            for old_path in folder.glob(f"{code}__*"):
+                try:
+                    old_path.unlink()
+                except OSError:
+                    pass
+            cleared_codes.add(code)
+        digest = hashlib.sha1(f.getvalue()).hexdigest()[:10]
+        path = folder / f"{code}__{digest}__{_safe_upload_name(f.name)}"
+        path.write_bytes(f.getvalue())
+        saved.append(StoredUpload(path))
+    return saved
+
+
+def restore_saved_files(category):
+    root = upload_store_dir()
+    if root is None:
+        return []
+    folder = root / category
+    paths = sorted(list(folder.glob("*.xlsx")) + list(folder.glob("*.xls")))
+    return [StoredUpload(p) for p in paths]
+
+
+def clear_saved_uploads():
+    root = upload_store_dir()
+    if root and root.exists():
+        shutil.rmtree(root, ignore_errors=True)
+        upload_store_dir()
+
+
+def stored_state_code(path):
+    prefix = Path(path).name.split("__", 1)[0]
+    return None if prefix == "AUTO" else prefix
+
+
 def history_path():
     for candidate in (Path.cwd() / ".bt_weekly_history.json",
                       Path(tempfile.gettempdir()) / "bt_weekly_history.json"):
@@ -903,6 +974,35 @@ with st.sidebar:
     st.markdown('<div class="section-title">3 · Weekly history</div>', unsafe_allow_html=True)
     st.markdown('<div class="sidebar-note">Upload last week’s history JSON before analysis. After analysis, download the updated file and keep it for next week.</div>', unsafe_allow_html=True)
     history_file = st.file_uploader('Upload saved weekly history', type=['json'], key='history_up')
+    st.markdown('<div class="section-title">4 · Saved reports</div>', unsafe_allow_html=True)
+    st.caption('The app automatically remembers the latest uploaded First and state files.')
+    if st.button('Clear saved uploaded reports', key='clear_saved_reports'):
+        clear_saved_uploads()
+        st.success('Saved uploaded reports cleared. Upload new files to start again.')
+
+# Persist new uploads and restore the latest saved files when the uploader is empty.
+if first_files:
+    persist_uploaded_files(first_files, "first")
+else:
+    first_files = restore_saved_files("first")
+
+# State files are stored with their forced state code when uploaded in a state slot.
+if state_inputs:
+    persisted_state_inputs = []
+    for file_obj, forced_code in state_inputs:
+        saved = persist_uploaded_files([file_obj], "state", forced_code)
+        persisted_state_inputs.extend((x, forced_code) for x in saved)
+    state_inputs = persisted_state_inputs
+else:
+    restored_states = []
+    for stored in restore_saved_files("state"):
+        restored_states.append((stored, stored_state_code(stored.path)))
+    state_inputs = restored_states
+
+if first_files:
+    st.sidebar.success(f"Using {len(first_files)} saved/current First file(s)")
+if state_inputs:
+    st.sidebar.success(f"Using {len(state_inputs)} saved/current state file(s)")
 
 if not first_files:
     st.info("Upload at least one First report to begin. Each state's trips and "
