@@ -1,6 +1,9 @@
 """Hatem's B.T. Analyzer - simple 3-page flow.  Run: streamlit run app.py
 Full-featured version (filters, weekly/monthly, Alaska audit, mappings) is in app_full.py."""
+import hashlib
 import json
+import re
+from pathlib import Path
 import pandas as pd
 import streamlit as st
 
@@ -19,6 +22,7 @@ from config import DEFAULT_SETTINGS, STATE_NAMES
 st.set_page_config(page_title="Beyond Transportation | Audit Dashboard", page_icon="🚐", layout="wide")
 MONEY_K = ("revenue", "payment", "profit", "difference", "paid")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+UPLOAD_STORE = Path(__file__).resolve().parent / "data" / "uploads"
 
 
 _TBL = [0]
@@ -46,16 +50,66 @@ section[data-testid='stSidebar'] *{color:white}
 """, unsafe_allow_html=True)
 
 
+def _safe_upload_name(name):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name))
+
+
+def _save_uploads(files, role):
+    """Save uploaded bytes by hash; same-name files are replaced."""
+    folder = UPLOAD_STORE / role
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    for f in files or []:
+        data = f.getvalue()
+        digest = hashlib.sha256(data).hexdigest()[:12]
+        path = folder / f"{_safe_upload_name(f.name)}.{digest}.bin"
+        for old in folder.glob(f"{_safe_upload_name(f.name)}.*.bin"):
+            if old != path:
+                try: old.unlink()
+                except OSError: pass
+        try: path.write_bytes(data)
+        except OSError: pass
+
+
+def _load_saved_uploads(role):
+    folder = UPLOAD_STORE / role
+    try:
+        paths = sorted(folder.glob("*.bin"))
+    except OSError:
+        return []
+    out = []
+    for p in paths:
+        try:
+            name = p.name.rsplit(".", 2)[0]
+            out.append((name, p.read_bytes()))
+        except OSError:
+            continue
+    return out
+
+
+def _merge_uploads(current, saved):
+    """Current uploads replace saved files with the same name."""
+    current_names = {name for name, _ in current}
+    return list(current) + [(n, b) for n, b in saved if n not in current_names]
+
+
 def _display_total(df):
     """Keep the app compatible with older simple_reports.py deployments."""
     if df is None or len(df) == 0:
         return df
+    # Some report tables put TOTAL in a descriptive column, not the first
+    # column (for example claim tables start with numeric Trips).  Detect it
+    # anywhere in a row so an existing TOTAL is never appended twice.
+    labels = df.astype(object).apply(
+        lambda col: col.astype(str).str.strip().str.upper()
+    )
+    if labels.isin(["TOTAL", "GRAND TOTAL"]).any(axis=1).any():
+        return df.reset_index(drop=True)
     helper = getattr(SR, "ensure_total", None)
     if callable(helper):
         return helper(df)
-    labels = df.iloc[:, 0].astype(str).str.strip().str.upper()
-    if labels.isin(["TOTAL", "GRAND TOTAL"]).any():
-        return df.reset_index(drop=True)
     row = {c: None for c in df.columns}
     row[df.columns[0]] = "TOTAL"
     for c in df.columns[1:]:
@@ -114,10 +168,24 @@ with st.sidebar:
     mapfile = st.file_uploader("CSV with columns driver,state", type=["csv"], key="map")
     st.subheader("4) Previous weeks history (optional)")
     histfile = st.file_uploader("Upload weekly_history.csv from the previous week", type=["csv"], key="hist")
-if not mfiles:
-    st.info("Upload a First or EverDriven report to begin."); st.stop()
 
-mt = tuple((f.name, f.getvalue()) for f in mfiles); stt = tuple((f.name, f.getvalue()) for f in (sfiles or []))
+# Uploads are retained on disk so closing the browser or restarting Streamlit
+# does not require the reports to be selected again.  Current files replace a
+# saved file with the same name; other saved state reports remain available.
+_current_main = [(f.name, f.getvalue()) for f in (mfiles or [])]
+_current_state = [(f.name, f.getvalue()) for f in (sfiles or [])]
+if mfiles:
+    _save_uploads(mfiles, "main")
+if sfiles:
+    _save_uploads(sfiles, "state")
+mt = tuple(_merge_uploads(_current_main, _load_saved_uploads("main")))
+stt = tuple(_merge_uploads(_current_state, _load_saved_uploads("state")))
+if not mt:
+    st.info("Upload a First or EverDriven report to begin."); st.stop()
+if not mfiles:
+    st.sidebar.success(f"Using {len(mt)} saved First/EverDriven report(s)")
+if not sfiles and stt:
+    st.sidebar.success(f"Using {len(stt)} saved state report(s)")
 csv_map = {}
 if mapfile:
     try:

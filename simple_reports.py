@@ -156,9 +156,16 @@ def _with_total(df, label_col, sums):
     """Append one auditable TOTAL row without treating it as a detail record."""
     if df is None or df.empty or _has_total(df, label_col):
         return df.reset_index(drop=True) if df is not None else df
+    # Claim tables can be entirely numeric, so their first column (often
+    # Trips) is selected as the label.  Cast it to object before concatenating;
+    # otherwise pandas converts the text TOTAL to NaN and the UI adds a second
+    # total row on display.
+    if label_col in df.columns and pd.api.types.is_numeric_dtype(df[label_col]):
+        df = df.copy()
+        df[label_col] = df[label_col].astype(object)
     row = {c: np.nan for c in df.columns}; row[label_col] = "TOTAL"
     for c in sums:
-        if c in df.columns:
+        if c in df.columns and c != label_col:
             row[c] = df[c].sum(min_count=1)
     return pd.concat([df.reset_index(drop=True), pd.DataFrame([row])], ignore_index=True)
 
