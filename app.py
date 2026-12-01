@@ -17,7 +17,7 @@ import pdf_generator as PG
 import ratebook as RB
 import pay_policy as PP
 import simple_reports as SR
-from config import DEFAULT_SETTINGS, STATE_NAMES
+from config import DEFAULT_SETTINGS, STATE_NAMES, EVERDRIVEN_STATES
 
 st.set_page_config(page_title="Beyond Transportation | Audit Dashboard", page_icon="🚐", layout="wide")
 MONEY_K = ("revenue", "payment", "profit", "difference", "paid")
@@ -35,6 +35,8 @@ h1,h2,h3{color:var(--navy)!important;letter-spacing:-.02em}
 [data-testid='stMetric']{color:#153B5B!important}
 [data-testid='stMetricLabel'],[data-testid='stMetricLabel'] *{color:#35546d!important;opacity:1!important;font-weight:600!important}
 [data-testid='stMetricValue'],[data-testid='stMetricValue'] *{color:#153B5B!important;opacity:1!important;font-weight:700!important}
+[data-testid='stMetricValue']{font-size:1.35rem!important;line-height:1.15!important}
+[data-testid='stMetricLabel'],[data-testid='stMetricLabel'] *{font-size:.78rem!important}
 [data-testid='stMetricDelta'],[data-testid='stMetricDelta'] *{opacity:1!important}
 [data-testid='stMetric']{background:linear-gradient(135deg,#f7fafc,#eef5f7);border:1px solid #d9e4ea;border-left:4px solid var(--teal);padding:12px 14px;border-radius:10px;box-shadow:0 2px 8px rgba(21,59,91,.06)}
 [data-testid='stDataFrame']{border:1px solid #d9e4ea;border-radius:10px;overflow:hidden}
@@ -293,8 +295,15 @@ except Exception as e:
     st.sidebar.warning(f"Weekly history could not be saved automatically: {e}")
 st.sidebar.caption("The app saves weekly totals during normal reruns. For reliable retention after a cloud restart or redeploy, download weekly_history.csv and upload it again next week.")
 st.sidebar.download_button("⬇️ Download weekly history (CSV)", HI.to_csv(hist), "weekly_history.csv", "text/csv")
-_state_codes = sorted(rec.loc[rec.state_source != "", "state"].dropna().unique()) if len(rec) and "state_source" in rec.columns else []
-_state_labels = {f"{i + 3}) {STATE_NAMES.get(code, code)} state report": code for i, code in enumerate(_state_codes)}
+# Fixed state-report buttons: the six First states plus the two EverDriven
+# states.  A button remains visible even when that state's report is not yet
+# uploaded; the page then explains which file is missing instead of changing
+# the menu from one run to the next.
+_fixed_state_codes = ["AK", "IL", "N.CA", "S.CA", "NM", "OR", "KS", "NE"]
+_state_labels = {
+    f"{i + 3}) {STATE_NAMES.get(code, code)} ({'EverDriven' if code in EVERDRIVEN_STATES else 'First'}) state report": code
+    for i, code in enumerate(_fixed_state_codes)
+}
 _consolidated_label = f"{len(_state_labels) + 3}) Consolidated state summary"
 _general_labels = {
     "discrepancy": f"{len(_state_labels) + 4}) Discrepancy report",
@@ -306,11 +315,6 @@ _general_labels = {
 }
 _report_options = ["1) First report", "2) EverDriven report", *_state_labels.keys(), _consolidated_label, *_general_labels.values()]
 page = st.sidebar.radio("Report", _report_options)
-with st.sidebar:
-    st.divider()
-    if has_state: pdf_button("Combined report (all 3)", "combined", lambda: PG.combined_report(main, rec, rate=ak_rate, adjustments=res.adjustments, err=err_price))
-    pdf_button("MASTER report (everything in one file)", "master", lambda: PG.master_report(main, rec, hist, RB.load(), rate=ak_rate, err=err_price, adjustments=res.adjustments))
-    st.caption("Select a report above to preview it in the main workspace, then use its download button.")
 names = {v: k for k, v in STATE_NAMES.items()}
 
 # ------------------------------------------------------------------ page 1
@@ -325,8 +329,11 @@ if page in ("1) First report", "2) EverDriven report"):
     has_state = bool(len(rec) and (rec.state_source != "").any())
     label = SR.provider_label(main)
     st.header(f"{_provider_view} report")
-    o = SR.first_overview(main, res.adjustments); c = st.columns(6 if "Adjustments" in o else 4)
-    c[0].metric("Total trips", f"{o['Trips']:,}"); c[1].metric("Total revenue", money(o["Revenue"])); c[2].metric("Drivers", f"{o['Drivers']:,}"); c[3].metric("Miles", f"{o['Miles']:,.0f}")
+    _page_adjustments = res.adjustments if _provider_view == "First" else None
+    o = SR.first_overview(main, _page_adjustments); c = st.columns(6 if "Adjustments" in o else 4)
+    _display_revenue = o.get("Net revenue", o["Revenue"])
+    _revenue_label = "Total revenue (net)" if "Adjustments" in o else "Total revenue"
+    c[0].metric("Total trips", f"{o['Trips']:,}"); c[1].metric(_revenue_label, money(_display_revenue)); c[2].metric("Drivers", f"{o['Drivers']:,}"); c[3].metric("Miles", f"{o['Miles']:,.0f}")
     if "Adjustments" in o:
         c[4].metric("Adjustments", money(o["Adjustments"])); c[5].metric("Net revenue received", money(o["Net revenue"]))
         with st.expander("Non-trip adjustments"): show(res.adjustments)
