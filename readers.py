@@ -296,8 +296,31 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
         recs.append(out)
 
     records = pd.concat(recs, ignore_index=True) if recs else pd.DataFrame(columns=CANON_COLS)
+    # First can place a financial adjustment in the itemized sheet.  A negative
+    # NET PAY row without a Trip ID is money, not a trip (Alaska has a -$80
+    # example).  Keep it in adjustments so the net total remains correct while
+    # removing it from trip counts and trip reconciliation.
+    adjustments = pd.DataFrame(columns=["Date", "Type", "Comments", "Amount", "Source"])
+    if role == "main" and not records.empty:
+        adj_mask = records["main_amount"].lt(0) & records["trip_id"].fillna("").astype(str).str.strip().eq("")
+        if adj_mask.any():
+            adjustments = pd.DataFrame({
+                "Date": records.loc[adj_mask, "date"].values,
+                "Type": "First financial adjustment",
+                "Comments": (
+                    records.loc[adj_mask, "driver_disp"].astype(str).str.strip()
+                    + " — " + records.loc[adj_mask, "trip_name"].astype(str).str.strip()
+                ).values,
+                "Amount": records.loc[adj_mask, "main_amount"].values,
+                "Source": (
+                    records.loc[adj_mask, "src_file"].astype(str)
+                    + "#" + records.loc[adj_mask, "src_sheet"].astype(str)
+                    + "#row " + records.loc[adj_mask, "src_row"].astype(str)
+                ).values,
+            })
+            records = records.loc[~adj_mask].reset_index(drop=True)
     return ParsedReport(filename, sha, role, provider, records, pd.DataFrame(excl),
-                        pd.DataFrame(ctrl), used_map, warns, [])
+                        pd.DataFrame(ctrl), used_map, warns, [], adjustments)
 
 
 def validate_control_totals(p: ParsedReport) -> pd.DataFrame:
