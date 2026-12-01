@@ -330,13 +330,8 @@ if page in ("1) First report", "2) EverDriven report"):
     label = SR.provider_label(main)
     st.header(f"{_provider_view} report")
     _page_adjustments = res.adjustments if _provider_view == "First" else None
-    o = SR.first_overview(main, _page_adjustments); c = st.columns(6 if "Adjustments" in o else 4)
-    _display_revenue = o.get("Net revenue", o["Revenue"])
-    _revenue_label = "Total revenue (net)" if "Adjustments" in o else "Total revenue"
-    c[0].metric("Total trips", f"{o['Trips']:,}"); c[1].metric(_revenue_label, money(_display_revenue)); c[2].metric("Drivers", f"{o['Drivers']:,}"); c[3].metric("Miles", f"{o['Miles']:,.0f}")
-    if "Adjustments" in o:
-        c[4].metric("Adjustments", money(o["Adjustments"])); c[5].metric("Net revenue received", money(o["Net revenue"]))
-        with st.expander("Non-trip adjustments"): show(res.adjustments)
+    o = SR.first_overview(main, _page_adjustments); c = st.columns(4)
+    c[0].metric("Total trips", f"{o['Trips']:,}"); c[1].metric("Total revenue", money(o["Revenue"])); c[2].metric("Drivers", f"{o['Drivers']:,}"); c[3].metric("Miles", f"{o['Miles']:,.0f}")
     if main.provider.nunique() > 1:
         st.subheader("Totals by provider"); show(SR.provider_table(main), title="Totals by provider")
         st.subheader("Totals by state and provider"); show(SR.state_provider_table(main), title="Totals by state and provider")
@@ -376,7 +371,7 @@ if page in ("1) First report", "2) EverDriven report"):
     st.subheader("Trip-by-trip detail")
     pick = st.selectbox("State", list(t.State)); d = SR.first_state_detail(main, names.get(pick, pick))
     st.caption(f"{len(d):,} trips - total {money(d['Revenue (trip price paid)'].sum())}"); show(d, 500)
-    sheets = {"Overall": pd.DataFrame([o]), "By provider": SR.provider_table(main), "By state and provider": SR.state_provider_table(main), "By state": t, "Price check": pcs, "Price check detail": _claim_detail, "Adjustments": res.adjustments, **({"Alaska claim": rdet, "Alaska claim by driver": rdrv} if len(rdet) else {})}
+    sheets = {"Overall": pd.DataFrame([o]), "By provider": SR.provider_table(main), "By state and provider": SR.state_provider_table(main), "By state": t, "Price check": pcs, "Price check detail": _claim_detail, **({"Alaska claim": rdet, "Alaska claim by driver": rdrv} if len(rdet) else {})}
     for code in main.state.unique(): sheets[STATE_NAMES.get(code, code)[:28]] = SR.first_state_detail(main, code)
     st.download_button("⬇️ Excel (totals + detail per state)", EG.build_workbook(sheets), "First_Report.xlsx", XLSX)
     pdf_button(f"{label} report", "first_report", lambda: PG.first_report(main, adjustments=res.adjustments, rate=ak_rate, err=err_price, with_book=True, states_with_report=set(rec[rec.state_source != ""].state), rec=rec))

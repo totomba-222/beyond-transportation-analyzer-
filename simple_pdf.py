@@ -428,9 +428,7 @@ def first_report_pdf(main, label=None, adjustments=None, rate=45.0, err=None, re
     doc = _Doc(f"{label} report", f"All states  |  {PG._period(main)}")
     o = SR.first_overview(main, adjustments)
     head, row = ["Trips", "Revenue", "Drivers", "Miles"], [num(o["Trips"]), usd(o["Revenue"]), num(o["Drivers"]), miles(o["Miles"])]
-    if "Adjustments" in o: head += ["Adjustments", "Net revenue"]; row += [usd(o["Adjustments"]), usd(o["Net revenue"])]
     doc.add(table(head, [row], [1] * len(head), ["R"] * len(head)))
-    if "Adjustments" in o: doc.add(Spacer(1, 3), doc.p("Adjustments are non-trip items paid or charged by the provider (for example a drug test).", NOTE))
     if main.provider.nunique() > 1:
         pt = SR.provider_table(main)
         doc.add(doc.h2("By provider"), table(["Provider", "Trips", "Revenue", "Revenue / trip", "Share of revenue"],

@@ -330,8 +330,7 @@ def _fig_img(fig, w=250):
 
 def _add_first(R_, main, label, adjustments=None, rate=None, err=None, with_book=False, states_with_report=()):
     R_.h1(f"{label}: overall and by state")
-    o = SR.first_overview(main, adjustments); k = {"Total trips": o["Trips"], "Total revenue (trip price paid)": o["Revenue"], "Drivers": o["Drivers"], "Miles": o["Miles"]}
-    if "Adjustments" in o: k.update({"Adjustments (non-trip, e.g. drug test)": o["Adjustments"], "Net revenue received": o["Net revenue"]})
+    o = SR.first_overview(main, adjustments); k = {"Total trips": o["Trips"], "Total revenue": o["Revenue"], "Drivers": o["Drivers"], "Miles": o["Miles"]}
     R_.kpis(k)
     if main.provider.nunique() > 1:
         R_.table(SR.provider_table(main), "Totals by provider")

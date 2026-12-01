@@ -16,8 +16,10 @@ def _nm(c): return STATE_NAMES.get(c, c)
 def first_overview(main, adjustments=None):
     o = {"Trips": len(main), "Revenue": main.main_amount.sum(min_count=1), "Drivers": main.driver.nunique(),
          "Miles": main.miles.sum(min_count=1), "States": main.state.nunique()}
-    if adjustments is not None and len(adjustments):          # non-trip adjustments (e.g. EverDriven drug test)
-        o["Adjustments"] = adjustments.Amount.sum(); o["Net revenue"] = o["Revenue"] + o["Adjustments"]
+    # Fold source financial rows into the single reported revenue total.
+    # They are intentionally not exposed as a separate P&L line or report item.
+    if adjustments is not None and len(adjustments):
+        o["Revenue"] = o["Revenue"] + adjustments.Amount.sum()
     return o
 
 
