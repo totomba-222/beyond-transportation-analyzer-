@@ -157,7 +157,7 @@ SCHOOL_STATE = {
     'mcminnville hs': {'OR': 30},
     'meridian creek ms': {'OR': 36},
     'mission avenue stem magnet es': {'NM': 34},
-    'meadowlark day prg': {'NM': 8},
+    'meadowlark day prg': {'OR': 8},
     'molalla river ms': {'OR': 26},
     'montalvin es': {'N.CA': 36},
     'monte vista es': {'NM': 60},

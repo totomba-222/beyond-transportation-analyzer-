@@ -24,6 +24,7 @@ SYN = {
     "trip_id": {"tripcode", "tripid", "tripnumber", "tripno", "tripnum", "trip", "runid", "confirmation", "confirmationnumber"},
     "date": {"date", "tripdate", "servicedate", "pickupdate"},
     "trip_name": {"tripname", "school", "tripdescription", "description", "route", "routename"},
+    "district": {"district", "schooldistrict", "districtname", "districtcode", "districtid", "servicearea"},
     "miles": {"totalmiles", "miles", "mileage", "totalmileage"},
     "net_pay": {"netpay"},
     "gross_pay": {"grosspay"},
@@ -35,7 +36,7 @@ SYN = {
     "cancel": {"cancellationreason", "cancelreason"},
 }
 CANON_COLS = ["src_file", "src_sheet", "src_row", "provider", "role", "state_hint",
-              "driver_disp", "driver", "trip_id", "date", "trip_name", "trip_key",
+              "driver_disp", "driver", "trip_id", "date", "trip_name", "district", "trip_key",
               "miles", "main_amount", "revenue", "paid_revenue", "agreed_price", "driver_pay", "gross_pay", "spiff",
               "cancelled", "flags"]
 
@@ -258,6 +259,7 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
         out["trip_id"] = det[m["trip_id"]].map(norm_trip_id) if "trip_id" in m else ""
         out["date"] = det[m["date"]].map(parse_date) if "date" in m else pd.NaT
         out["trip_name"] = det[m["trip_name"]].astype(str).str.strip().where(det[m["trip_name"]].notna(), "") if "trip_name" in m else ""
+        out["district"] = det[m["district"]].astype(str).str.strip().where(det[m["district"]].notna(), "") if "district" in m else ""
         out["trip_key"] = out["trip_name"].map(norm_trip)
         out["miles"] = num("miles").loc[det.index]
         out["main_amount"] = num("main_amount").loc[det.index] if role == "main" else np.nan
@@ -301,6 +303,13 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
         recs.append(out)
 
     records = pd.concat(recs, ignore_index=True) if recs else pd.DataFrame(columns=CANON_COLS)
+    if role == "main" and not records.empty:
+        missing_ids = int(records["trip_id"].eq("").sum())
+        duplicate_ids = int(records.loc[records["trip_id"].ne(""), "trip_id"].duplicated(keep=False).sum())
+        if missing_ids:
+            warns.append(f"{filename}: {missing_ids} imported trip row(s) have no Trip ID; they remain visible but require review.")
+        if duplicate_ids:
+            warns.append(f"{filename}: {duplicate_ids} imported row(s) share a Trip ID; they remain visible and are marked as duplicate during reconciliation.")
     # First can place a financial adjustment in the itemized sheet.  A negative
     # NET PAY row without a Trip ID is money, not a trip (Alaska has a -$80
     # example).  Keep it in adjustments so the net total remains correct while

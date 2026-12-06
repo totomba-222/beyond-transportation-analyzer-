@@ -116,7 +116,9 @@ def classify(main: pd.DataFrame, state_records: pd.DataFrame, editable_map=None)
     ev = driver_evidence(state_records) if len(state_records) else {}
     base = base_map_normalised(editable_map)
     st, src = [], []
-    for d, hint, trip in zip(df["driver"], df["state_hint"], df["trip_name"]):
+    districts = df["district"] if "district" in df.columns else pd.Series("", index=df.index)
+    for d, hint, trip, district in zip(df["driver"], df["state_hint"], df["trip_name"], districts):
+        location_text = f"{district} {trip}".strip()
         if d in ev and len(ev[d]) == 1:
             st.append(next(iter(ev[d]))); src.append("state report")
         elif d in ev:
@@ -127,7 +129,7 @@ def classify(main: pd.DataFrame, state_records: pd.DataFrame, editable_map=None)
             st.append(base[d]); src.append("driver map")
         elif school_route_hit(trip):
             st.append(school_route_hit(trip)); src.append("school route")
-        elif or_hit(trip):
+        elif or_hit(location_text):
             st.append("OR"); src.append("Oregon school")
         else:
             st.append("Unassigned"); src.append("no evidence")
@@ -144,7 +146,7 @@ def classify(main: pd.DataFrame, state_records: pd.DataFrame, editable_map=None)
                 df.loc[g.index, "state_source"] = f"trip route (auto: {r[1]:.0%} of {r[2]} known trips on the same schools) - verify"
     # pass 3: region keywords for what is still unknown
     for i in df.index[df.state == "Unassigned"]:
-        rg = region_hit(df.at[i, "trip_name"])
+        rg = region_hit(f"{df.at[i, 'district'] if 'district' in df.columns else ''} {df.at[i, 'trip_name']}")
         if rg: df.at[i, "state"], df.at[i, "state_source"] = rg, "region keyword"
     return df
 
