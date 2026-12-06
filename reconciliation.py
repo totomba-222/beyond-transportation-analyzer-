@@ -29,11 +29,42 @@ def _pair(main, st, tier, mi, si, pairs, side_main, side_state):
         k = side_state(st.loc[j]);   gs.setdefault(k, []).append(j) if k is not None else None
     used_m, used_s = set(), set()
     for k, ml in gm.items():
-        for a, b in zip(ml, gs.get(k, [])):
-            ta, tb = main.at[a, "trip_id"], st.at[b, "trip_id"]
-            if ta and tb and ta != tb:      # conflicting trip ids: never merge on weaker keys
-                continue
-            pairs.append((a, b, name, conf)); used_m.add(a); used_s.add(b)
+        sl = list(gs.get(k, []))
+        if not sl:
+            continue
+
+        # Never rely on workbook row order when a driver has multiple trips
+        # with the same date/route.  First consume exact trip-ID matches.
+        # This is especially important for repeated routes such as 7-mile and
+        # 34-mile Arlington runs.
+        remaining_m = []
+        for a in ml:
+            ta = str(main.at[a, "trip_id"] or "").strip()
+            exact = next((b for b in sl if ta and str(st.at[b, "trip_id"] or "").strip() == ta), None)
+            if exact is None:
+                remaining_m.append(a)
+            else:
+                pairs.append((a, exact, name, conf)); used_m.add(a); used_s.add(exact); sl.remove(exact)
+
+        # For rows without usable IDs, align by miles before considering
+        # sequence.  A sequence-only match can silently turn 34/97 into 7/52.
+        # If miles are unavailable on either side, retain the old stable order
+        # but downgrade the match so it remains visible for review.
+        if remaining_m and sl:
+            def _miles(df, i):
+                v = df.at[i, "miles"]
+                return float(v) if pd.notna(v) else np.nan
+            if all(pd.notna(_miles(main, a)) for a in remaining_m) and all(pd.notna(_miles(st, b)) for b in sl):
+                remaining_m = sorted(remaining_m, key=lambda a: (_miles(main, a), a))
+                sl = sorted(sl, key=lambda b: (_miles(st, b), b))
+                pair_conf = conf
+            else:
+                pair_conf = "LOW" if conf != "LOW" else conf
+            for a, b in zip(remaining_m, sl):
+                ta, tb = str(main.at[a, "trip_id"] or "").strip(), str(st.at[b, "trip_id"] or "").strip()
+                if ta and tb and ta != tb:
+                    continue
+                pairs.append((a, b, name, pair_conf)); used_m.add(a); used_s.add(b)
     return [i for i in mi if i not in used_m], [j for j in si if j not in used_s]
 
 

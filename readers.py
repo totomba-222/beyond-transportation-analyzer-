@@ -168,7 +168,12 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
             if "revenue" in SYN and _key(rev) != "revenue":
                 warns.append(f"'{filename}': no 'Revenue' column - using '{rev}' as state revenue.")
         used_map.update(m)
-        unmapped = [c for c in cols if c not in m.values() and not c.startswith("unnamed_")
+        # First workbooks commonly contain both MILES and TOTAL MILES.  The
+        # latter is deliberately selected by _map_columns because it includes
+        # return miles; the former is not a missing-data problem or a silent
+        # parsing failure, so do not report it as an ignored numeric column.
+        _lower_priority = {c for c in cols if _key(c) == "miles" and _key(m.get("miles", "")) == "totalmiles"}
+        unmapped = [c for c in cols if c not in m.values() and c not in _lower_priority and not c.startswith("unnamed_")
                     and body[c].map(to_number).notna().any() and _key(c) not in ("batchid", "drivecode", "returnmiles")]
         if unmapped:
             warns.append(f"'{filename}' / '{sheet}': numeric columns ignored: {unmapped}")

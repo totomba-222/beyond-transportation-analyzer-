@@ -52,30 +52,6 @@ def driver_evidence(state_records: pd.DataFrame):
     return ev
 
 
-def classify(main: pd.DataFrame, state_records: pd.DataFrame, editable_map=None) -> pd.DataFrame:
-    df = main.copy()
-    ev = driver_evidence(state_records) if len(state_records) else {}
-    base = base_map_normalised(editable_map)
-    st, src = [], []
-    for d, hint, trip in zip(df["driver"], df["state_hint"], df["trip_name"]):
-        if d in ev and len(ev[d]) == 1:
-            st.append(next(iter(ev[d]))); src.append("state report")
-        elif d in ev:
-            st.append("NEEDS REVIEW"); src.append("driver in several state reports: " + ",".join(sorted(ev[d])))
-        elif hint:
-            st.append(hint); src.append("main file hint")
-        elif d in base:
-            st.append(base[d]); src.append("driver map")
-        elif or_hit(trip) and not _multi_state(trip):
-            st.append("OR"); src.append("Oregon school")
-        elif region_hit(trip):
-            st.append(region_hit(trip)); src.append("region keyword")
-        else:
-            st.append("Unassigned"); src.append("no evidence")
-    df["state"], df["state_source"] = st, src
-    return df
-
-
 def region_label(state, trip):
     """Operational region: Arizona trips are reported under S.CA but labelled separately."""
     if state == "S.CA" and _phrase_hit(norm_trip(trip), ARIZONA_CITIES):
@@ -94,6 +70,13 @@ def _school_stem(trip_key):
     toks = re.split(r"\b(?:ib|ob|am|pm)\b", str(trip_key))[0].split()
     while toks and re.fullmatch(r"\d+", toks[-1]): toks.pop()
     return " ".join(toks)
+
+
+def school_route_hit(trip):
+    """Return a state only for a route with exactly one trusted state."""
+    from school_routes import SCHOOL_STATE
+    states = SCHOOL_STATE.get(_school_stem(norm_trip(trip)), {})
+    return next(iter(states)) if len(states) == 1 else None
 
 
 def _add_votes(votes, states, trip_keys):
@@ -142,6 +125,8 @@ def classify(main: pd.DataFrame, state_records: pd.DataFrame, editable_map=None)
             st.append(hint); src.append("main file hint")
         elif d in base:
             st.append(base[d]); src.append("driver map")
+        elif school_route_hit(trip):
+            st.append(school_route_hit(trip)); src.append("school route")
         elif or_hit(trip):
             st.append("OR"); src.append("Oregon school")
         else:
