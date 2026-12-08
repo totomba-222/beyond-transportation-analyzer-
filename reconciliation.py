@@ -27,6 +27,24 @@ TIERS = [
 
 def _pair(main, st, tier, mi, si, pairs, side_main, side_state):
     name, conf, _ = tier
+
+    def compatible(a, b):
+        """A fallback match must describe the same route, not merely the same driver.
+
+        State workbooks can omit Trip ID and date.  They must never be allowed
+        to turn a repeated 34-mile Arlington OB trip into a 7-mile Arlington
+        IB trip just because the driver or amount happens to match.
+        """
+        if name == "T1 trip id":
+            return True
+        ak, bk = str(main.at[a, "trip_key"] or "").strip(), str(st.at[b, "trip_key"] or "").strip()
+        if ak and bk and ak != bk:
+            return False
+        am, bm = main.at[a, "miles"], st.at[b, "miles"]
+        if pd.notna(am) and pd.notna(bm) and abs(float(am) - float(bm)) > DEFAULT_SETTINGS.get("mileage_tolerance", 0.05):
+            return False
+        return True
+
     gm, gs = {}, {}
     for i in mi:
         k = side_main(main.loc[i]);  gm.setdefault(k, []).append(i) if k is not None else None
@@ -45,7 +63,7 @@ def _pair(main, st, tier, mi, si, pairs, side_main, side_state):
         remaining_m = []
         for a in ml:
             ta = str(main.at[a, "trip_id"] or "").strip()
-            exact = next((b for b in sl if ta and str(st.at[b, "trip_id"] or "").strip() == ta), None)
+            exact = next((b for b in sl if ta and str(st.at[b, "trip_id"] or "").strip() == ta and compatible(a, b)), None)
             if exact is None:
                 remaining_m.append(a)
             else:
@@ -68,6 +86,8 @@ def _pair(main, st, tier, mi, si, pairs, side_main, side_state):
             for a, b in zip(remaining_m, sl):
                 ta, tb = str(main.at[a, "trip_id"] or "").strip(), str(st.at[b, "trip_id"] or "").strip()
                 if ta and tb and ta != tb:
+                    continue
+                if not compatible(a, b):
                     continue
                 pairs.append((a, b, name, pair_conf)); used_m.add(a); used_s.add(b)
     return [i for i in mi if i not in used_m], [j for j in si if j not in used_s]
