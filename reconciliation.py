@@ -13,10 +13,15 @@ TIERS = [
     ("T1 trip id", "HIGH", lambda r: r.trip_id or None),
     ("T2 driver+date+trip", "HIGH", lambda r: (r.driver, r.date, r.trip_key) if pd.notna(r.date) and r.trip_key else None),
     ("T3 driver+date+miles", "MEDIUM-HIGH", lambda r: (r.driver, r.date, round(r.miles)) if pd.notna(r.date) and pd.notna(r.miles) else None),
-    ("T4 driver+trip (sequence)", "MEDIUM", lambda r: (r.driver, r.trip_key) if r.trip_key and pd.isna(r.date) else None),
-    ("T5 driver+miles (sequence)", "MEDIUM", lambda r: (r.driver, round(r.miles)) if pd.notna(r.miles) and pd.isna(r.date) else None),
-    ("T6 driver+amount (sequence)", "MEDIUM", None),   # special: amount differs per side
-    ("T7 driver only (sequence)", "LOW", lambda r: r.driver or None),
+    # State workbooks often omit dates.  Match their repeated routes by the
+    # route name AND miles before falling back to money.  Without this tier a
+    # sequence-only driver+amount match can swap Arlington 34/$97 with
+    # Arlington 7/$52 when workbook row order changes.
+    ("T4 driver+trip+miles", "HIGH", lambda r: (r.driver, r.trip_key, round(r.miles)) if r.trip_key and pd.notna(r.miles) else None),
+    ("T5 driver+trip (sequence)", "MEDIUM", lambda r: (r.driver, r.trip_key) if r.trip_key and pd.isna(r.date) else None),
+    ("T6 driver+miles (sequence)", "MEDIUM", lambda r: (r.driver, round(r.miles)) if pd.notna(r.miles) and pd.isna(r.date) else None),
+    ("T7 driver+amount (sequence)", "MEDIUM", None),   # special: amount differs per side
+    ("T8 driver only (sequence)", "LOW", lambda r: r.driver or None),
 ]
 
 
@@ -78,10 +83,10 @@ def reconcile(main: pd.DataFrame, state: pd.DataFrame, settings=None) -> pd.Data
     main_drivers = set(main.driver)
     for tier in TIERS:
         name, conf, fn = tier
-        if tier[0].startswith("T6"):
+        if tier[0].startswith("T7"):
             sm = lambda r: (r.driver, round(r.main_amount, 2)) if pd.notna(r.main_amount) else None
             ss = lambda r: (r.driver, round(r.revenue, 2)) if pd.notna(r.revenue) else None
-        elif name.startswith("T7"):
+        elif name.startswith("T8"):
             sm = fn
             ss = lambda r: (r.driver or None) if pd.notna(r.revenue) else None   # rows with no revenue never steal a match
         else:
