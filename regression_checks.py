@@ -6,6 +6,8 @@ from pathlib import Path
 from app_logic import process_uploads
 from readers import read_report
 from reconciliation import reconcile
+import ratebook as RB
+import simple_reports as SR
 
 UPLOAD = Path("/home/ubuntu/upload")
 FIRST = UPLOAD / "FirstAllstates.xlsx"
@@ -41,9 +43,20 @@ def check_azmi():
     assert row.main_revenue == 97 and row.state_revenue == 97
     assert row.audit_status == "EXACT MATCH"
 
+    # Price Check is separate from reconciliation.  This exact trip must use
+    # the OB-04 route price (34 miles / $97), not the IB-04 price (7 miles /
+    # $52), and must not create a $45 claim.
+    azmi = result.main[result.main.trip_id.eq("10153960")]
+    book = RB.load()
+    expected = RB.expected(book, "S.CA", azmi.iloc[0].trip_name, azmi.iloc[0].miles, azmi.iloc[0].driver_disp)
+    assert expected["rev"] == 97.0, expected
+    assert expected["rev_src"] == "route", expected
+    _, details, _ = SR.price_check(azmi, book)
+    assert details.empty, details.to_dict("records")
+
 
 if __name__ == "__main__":
     check_oregon()
     check_azmi()
     print("Oregon regression: PASS (401 trips, $25,081.75)")
-    print("Azmi regression: PASS (Trip ID 10153960 -> 34 miles, $97, S.CA)")
+    print("Azmi regression: PASS (Trip ID 10153960 -> 34 miles, $97, S.CA; no $45 price claim)")

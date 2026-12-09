@@ -176,6 +176,14 @@ with st.sidebar:
 # saved file with the same name; other saved state reports remain available.
 _current_main = [(f.name, f.getvalue()) for f in (mfiles or [])]
 _current_state = [(f.name, f.getvalue()) for f in (sfiles or [])]
+# A new upload must never reuse a cached parse from an earlier upload.  This is
+# deliberately done before merging saved files, because the current browser
+# upload has priority over the persisted copy with the same filename.
+if mfiles or sfiles:
+    try:
+        process.clear()
+    except Exception:
+        pass
 if mfiles:
     _save_uploads(mfiles, "main")
 if sfiles:
@@ -188,6 +196,11 @@ if not mfiles:
     st.sidebar.success(f"Using {len(mt)} saved First/EverDriven report(s)")
 if not sfiles and stt:
     st.sidebar.success(f"Using {len(stt)} saved state report(s)")
+with st.sidebar.expander("Active source files", expanded=False):
+    for _role, _files in (("First/EverDriven", mt), ("State", stt)):
+        st.caption(_role)
+        for _name, _data in _files:
+            st.write(f"{_name}  |  {hashlib.sha256(_data).hexdigest()[:12]}")
 csv_map = {}
 if mapfile:
     try:
@@ -215,6 +228,10 @@ main, rec = res.main, SR.apply_rate_rule(res.rec, ak_rate, err_price)
 _all_main, _all_rec = main.copy(), rec.copy()
 for _df in (main, rec):                      # newer pandas keeps all-empty / mixed dates as text: always real datetimes (history, weekly and monthly reports use .dt)
     if "date" in _df.columns: _df["date"] = pd.to_datetime(_df["date"], errors="coerce")     # rule applied everywhere: only the error-price trips stay REVENUE MISMATCH
+_azmi = main[main.trip_id.astype(str).eq("10153960")] if "trip_id" in main.columns else pd.DataFrame()
+if len(_azmi):
+    _a = _azmi.iloc[0]
+    st.sidebar.info(f"Azmi 10153960: {_a.miles:g} miles / ${_a.main_amount:,.2f} | {_a.src_file} row {_a.src_row}")
 has_state = bool(len(rec) and (rec.state_source != "").any())
 n_un = int(main.state.isin(["Unassigned", "NEEDS REVIEW"]).sum())
 if n_un:
