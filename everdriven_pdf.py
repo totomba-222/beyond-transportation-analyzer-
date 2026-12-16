@@ -3,6 +3,7 @@ Details table: Person | Code | Date | Key | Name | Miles | Gross | Net Pay  (per
 Main revenue = Net Pay (what EverDriven pays Beyond; Gross minus RAD/WUD deductions) - confirmed by the user.
 Adjustments (e.g. drug test) are NOT trips: kept in `adjustments`; every declared subtotal is checked against the detail rows."""
 import io
+import re
 import numpy as np
 import pandas as pd
 from normalization import file_hash, norm_name, norm_trip, parse_date, to_number
@@ -11,7 +12,7 @@ DET = ["person", "code", "date", "key", "name", "miles", "gross", "netpay"]
 
 
 def _hdr(row):
-    return [str(c).strip().lower().replace(" ", "") if c else "" for c in row]
+    return [re.sub(r"\s+", "", str(c)).lower() if c else "" for c in row]   # headers may wrap onto two lines
 
 
 def read_everdriven(data: bytes, filename: str, state_hint=None):
@@ -46,6 +47,8 @@ def read_everdriven(data: bytes, filename: str, state_hint=None):
                      "driver_pay": np.nan, "gross_pay": to_number(r[6]), "cancelled": False,
                      "flags": "" if pd.notna(to_number(r[7])) else "MISSING AMOUNT"})
     R = pd.DataFrame(recs, columns=CANON_COLS)
+    if R.empty:
+        warns.append("EverDriven receipt recognised but NO trips were read: the Details table layout does not match. These trips are NOT in the totals.")
     if R["trip_id"].duplicated().any(): warns.append("duplicate trip keys inside the EverDriven receipt")
     A = pd.DataFrame([{"Date": parse_date(r[2]), "Type": r[3], "Comments": r[4], "Amount": to_number(r[5]), "Source": f"{filename}#p{p}!{i}"}
                       for p, i, r in adj if r[0] is None or str(r[0]).strip().lower() != "subtotal"

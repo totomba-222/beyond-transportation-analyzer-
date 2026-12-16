@@ -855,7 +855,13 @@ def state_compact_report(code, main, rec, hist=None, book=None, rate=45.0, err=N
         else:
             cols = ["State", "Trips", "Revenue", "Driver Payments", "Profit", "Margin %"]
             R_.table(fin[cols], "Financial result", font=7)
-    if len(ms):
+    ak_rep = None      # Alaska claim priced by the state report itself: it replaces the rate-book / $2.50 estimates below
+    if code == "AK" and len(ms):
+        ak = state_report_data(code, main, rec, book, rate, err, claims_only=True).get("ak")
+        if ak and ak[0].get("From state report"): ak_rep = ak
+    if ak_rep:
+        R_.table(ak_rep[1], f"Claim: {len(ak_rep[3])} trips paid below the state report agreed price, {usd(ak_rep[0]['Total owed'])}", font=7)
+    elif len(ms):
         pc, _, _ = SR.price_check(ms, book, SR._err(err), rate)
         pc = pc[pc.State == nm] if (pc.State == nm).any() else pc.iloc[-1:]
         pcols = [c for c in ["State", "Trips", "Trips with a known contract price", "Coverage %",
@@ -885,7 +891,7 @@ def state_compact_report(code, main, rec, hist=None, book=None, rate=45.0, err=N
                                  "Their driver payments"] if c in ds.columns]
             R_.table(ds[dcols], "Reconciliation exceptions by state", font=6.5)
         claim, _ = SR.claim_split(rr, code, rate, err)
-        if len(claim):
+        if len(claim) and not ak_rep:
             ccols = [c for c in ["Trips", "Official price", "Price paid by First", "Shortfall per trip", "Total owed"] if c in claim.columns]
             R_.table(claim[ccols], "Grouped price shortages", font=7)
         detail, summary, pk = SR.policy_compliance_report(rs, book)
