@@ -1055,6 +1055,20 @@ def state_report_data(code, main, rec, book, rate=45.0, err=None, claims_only=Fa
                 if len(below): claims.append(below.rename(columns={"List price": "Agreed price", "Paid by provider": "Paid"}).assign(Basis="Agreed price list / rule", Difference=lambda x: -x["Shortfall"]))
         if code == "AK":
             s, grp, drv, adet = SR.first_rate_audit(ms, rate, err=err); D["ak"] = (s, grp, drv, adet)
+            # the state report's own agreed price, when present, replaces the fixed $2.50 estimate
+            if "state_claim_price" in rec.columns:
+                q = rec[(rec.state == "AK") & rec.state_claim_price.notna() & rec.main_revenue.notna()]
+                if len(q):
+                    q = q.assign(short=(q.state_claim_price - q.main_revenue).round(2))
+                    q = q[q.short > 0.004]
+                    adet = pd.DataFrame({"Date": q.date, "Driver": q.driver, "Trip ID": q.main_trip_id, "Trip Name": q.trip_name, "Miles": q.main_miles,
+                                         "Official price": q.state_claim_price, "Price paid": q.main_revenue, "Shortfall": q.short})
+                    grp = adet.groupby(["Official price", "Price paid", "Shortfall"]).size().reset_index(name="Trips")
+                    grp["Total owed"] = grp.Trips * grp.Shortfall
+                    grp = grp.rename(columns={"Shortfall": "Shortfall per trip"})[["Trips", "Official price", "Price paid", "Shortfall per trip", "Total owed"]]
+                    drv = adet.groupby("Driver").agg(Trips=("Shortfall", "size"), Miles=("Miles", "sum"), Owed=("Shortfall", "sum")).reset_index().rename(columns={"Owed": "Total owed"})
+                    s = {**s, "Trips below official rate": len(adet), "Total owed": adet.Shortfall.sum(), "From state report": True}
+                    D["ak"] = (s, grp, drv, adet)
     D["claims"] = claims; D["estimates"] = est
     return D
 
@@ -1089,7 +1103,7 @@ def claims_all(D, rate=45.0, err=None):
         a = ak[3]
         parts.append(pd.DataFrame({"Date": a["Date"], "Driver": a["Driver"], "Trip ID": a["Trip ID"], "Trip Name": a["Trip Name"],
                                    "Agreed price": a["Official price"], "Paid": a["Price paid"], "Short": a["Shortfall"],
-                                   "Basis": "Alaska fixed $2.50 (42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)"}))
+                                   "Basis": "State report agreed price" if ak[0].get("From state report") else "Alaska fixed $2.50 (42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)"}))
     if D["has_rep"] and D["code"] != "AK":
         rr = SR.apply_rate_rule(D["rs"], rate, err)
         g = rr[(rr.state == D["code"]) & (rr.audit_status == "REVENUE MISMATCH") & (rr.revenue_difference < -0.004)]
@@ -1165,7 +1179,8 @@ def _build_state_pdf(D, rate, err, rows_pay=16, rows_other=8, hs=None, week=None
         R_.h2(f"{2 if D['has_rep'] else 1}. Prices paid by {fp} vs the agreed price")
         parts = []
         if len(cl): parts.append(f"<b>Claim to {fp} (agreed price, same route or agreed list): {len(cl)} trips, {usd(cl.Short.sum())}</b>")
-        if ak and ak[0].get("Trips below official rate"): parts.append(f"<b>Alaska fixed $2.50 claim: {ak[0]['Trips below official rate']} of {ak[0]['Alaska trips in report']} trips, {usd(ak[0]['Total owed'])}</b> (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)")
+        if ak and ak[0].get("From state report"): parts.append(f"<b>Alaska claim (state report agreed price): {ak[0]['Trips below official rate']} trips, {usd(ak[0]['Total owed'])}</b>")
+        elif ak and ak[0].get("Trips below official rate"): parts.append(f"<b>Alaska fixed $2.50 claim: {ak[0]['Trips below official rate']} of {ak[0]['Alaska trips in report']} trips, {usd(ak[0]['Total owed'])}</b> (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)")
         if len(est): parts.append(f"Not claimed (price estimated from other routes with similar miles - verify first): {len(est)} trips, {usd(est['Difference'].abs().sum() if 'Difference' in est.columns else np.nan)}")
         R_.p("; ".join(parts) if parts else f"No trip was paid below the agreed price by {fp}.")
         if code_ == "N.CA": R_.p("<i>Note: Benicia routes are listed at $45 because First cut them from $50; after the N.CA manager spoke to First, it added $5 on some Richmond routes (now $55-$60). These list prices are the agreed prices, not a claim.</i>")

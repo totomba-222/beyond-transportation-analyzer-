@@ -125,6 +125,7 @@ def reconcile(main: pd.DataFrame, state: pd.DataFrame, settings=None) -> pd.Data
                 "state_paid_revenue": s.paid_revenue if s is not None and "paid_revenue" in s else np.nan,
                 "state_agreed_price": s.agreed_price if s is not None and "agreed_price" in s else (s.revenue if s is not None else np.nan),
                 "driver_payment": s.driver_pay if s is not None else np.nan,
+                "state_claim_price": s.get("claim_price", np.nan) if s is not None else np.nan,
                 "main_source": f"{m.src_file}#{m.src_sheet}!{m.src_row}" if m is not None else "",
                 "state_source": f"{s.src_file}#{s.src_sheet}!{s.src_row}" if s is not None else "",
                 "main_flags": m["flags"] if m is not None else "", "state_flags": s["flags"] if s is not None else ""}

@@ -145,7 +145,7 @@ SCHOOL_STATE = {
     'lousia may alcott es': {'S.CA': 28},
     'lowell es': {'NM': 36},
     'macarthur es': {'NM': 32},
-    'mardan school spe': {'NM': 8},
+    'mardan school spe': {'S.CA': 10},
     'madison es ramona hs': {'S.CA': 20},
     'madison meadows ms': {'S.CA': 16},
     'manzano hs': {'NM': 14},

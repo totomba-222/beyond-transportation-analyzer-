@@ -144,6 +144,13 @@ def classify(main: pd.DataFrame, state_records: pd.DataFrame, editable_map=None)
             if r:
                 df.loc[g.index, "state"] = r[0]
                 df.loc[g.index, "state_source"] = f"trip route (auto: {r[1]:.0%} of {r[2]} known trips on the same schools) - verify"
+    # same driver in this upload: if all of his classified trips (3 or more) are in ONE state, the rest follow
+    for i_d, g in df.groupby("driver"):
+        un = g.index[g.state == "Unassigned"]
+        known = g.state[~g.state.isin(["Unassigned", "NEEDS REVIEW"])]
+        if len(un) and len(known) >= 3 and known.nunique() == 1:
+            df.loc[un, "state"] = known.iloc[0]
+            df.loc[un, "state_source"] = f"same driver's other trips (auto: {len(known)} trips) - verify"
     # pass 3: region keywords for what is still unknown
     for i in df.index[df.state == "Unassigned"]:
         rg = region_hit(f"{df.at[i, 'district'] if 'district' in df.columns else ''} {df.at[i, 'trip_name']}")

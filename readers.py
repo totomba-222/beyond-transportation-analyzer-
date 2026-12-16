@@ -270,6 +270,9 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
         # available as paid_revenue for the Alaska state detail table.
         out["revenue"] = out["agreed_price"].where(out["agreed_price"].notna(), out["paid_revenue"]) if role == "state" else np.nan
         out["driver_pay"] = num("driver_pay").loc[det.index] if role == "state" else np.nan
+        # per-trip agreed price with any header suffix, e.g. 'agreed price (Net 45)': used for the claim only, revenue is unchanged
+        _cp = next((c for c in cols if _key(c).startswith("agreedprice")), None)
+        out["claim_price"] = body[_cp].map(to_number).loc[det.index] if role == "state" and _cp else np.nan
         out["gross_pay"] = num("gross_pay").loc[det.index] if "gross_pay" in m else np.nan
         # Keep Spiff separate for management review. main_amount remains the net amount
         # actually received, so this field is informational and is never added twice.
