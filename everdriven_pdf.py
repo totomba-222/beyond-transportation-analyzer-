@@ -19,6 +19,8 @@ def read_everdriven(data: bytes, filename: str, state_hint=None):
     import pdfplumber
     from readers import CANON_COLS, ParsedReport
     det, summ, adj, warns = [], [], [], []
+    # the receipt's default file name carries the company code ('...Receipt-IL0036-...'): that is NOT Illinois
+    if state_hint not in ("NE", "KS"): state_hint = None
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         first = (pdf.pages[0].extract_text() or "")
         if "cashiering" not in first.lower() and "everdriven" not in first.lower():

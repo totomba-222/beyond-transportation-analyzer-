@@ -60,6 +60,17 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
                 continue
             out.append(p)
         return out
+    # an EverDriven receipt dropped in the state-report box is still a provider report: read it as one
+    from everdriven_pdf import read_everdriven
+    main_files, keep = list(main_files), []
+    for name, data in state_files:
+        ed = read_everdriven(data, name) if name.lower().endswith(".pdf") else None
+        if ed is not None and len(ed.records):
+            main_files.append((name, data))
+            res.warnings.append(f"{name}: this is an EverDriven receipt, so it was read as a First/EverDriven report, not a state report.")
+        else:
+            keep.append((name, data))
+    state_files = keep
     res.mains, res.sts = take(main_files, "main"), take(state_files, "state")
     empty = pd.DataFrame(columns=readers.CANON_COLS)
     res.main = pd.concat([p.records for p in res.mains], ignore_index=True) if res.mains else empty
