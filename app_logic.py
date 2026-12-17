@@ -83,6 +83,21 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
         else:
             keep.append((name, data))
     state_files = keep
+    # a state report dropped in the First / EverDriven box has no trips as a provider report but has driver payments:
+    # move it to the state reports, otherwise its agreed prices are silently lost and the claim is only an estimate
+    keep = []
+    for name, data in main_files:
+        try:
+            as_main = readers.read_report(data, name, "main", overrides=(column_overrides or {}).get(name))
+            as_state = readers.read_report(data, name, "state", overrides=(column_overrides or {}).get(name)) if not len(as_main.records) else None
+        except Exception:
+            as_state = None
+        if as_state is not None and len(as_state.records) and "driver_pay" in as_state.records and as_state.records.driver_pay.notna().any():
+            state_files = list(state_files) + [(name, data)]
+            res.warnings.append(f"{name}: this is a state report uploaded in the provider box - it was read as a state report.")
+        else:
+            keep.append((name, data))
+    main_files = keep
     res.mains, res.sts = take(main_files, "main"), take(state_files, "state")
     empty = pd.DataFrame(columns=readers.CANON_COLS)
     res.main = pd.concat([p.records for p in res.mains], ignore_index=True) if res.mains else empty

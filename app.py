@@ -160,6 +160,7 @@ st.title("Beyond Transportation | Financial & Operations Audit")
 st.caption("Professional financial and operations audit dashboard")
 ss = st.session_state; ss.setdefault("overrides", {}); ss.setdefault("colmap", {}); ss.setdefault("editable_map", {})
 with st.sidebar:
+    st.caption("Version 5")
     st.subheader("1) First / EverDriven reports")
     mfiles = st.file_uploader("Upload First or EverDriven reports", accept_multiple_files=True, key="m")
     st.subheader("2) State reports")
@@ -332,6 +333,12 @@ _general_labels = {
 }
 _report_options = ["1) First report", "2) EverDriven report", *_state_labels.keys(), _consolidated_label, *_general_labels.values()]
 # open on the provider that was actually uploaded (EverDriven-only uploads must not land on an empty First page)
+# say plainly whether the Alaska claim is exact (state report read) or only an estimate
+if ((main.provider == "FIRST") & (main.state == "AK")).any():
+    if "claim_price" in main.columns and main.loc[main.state == "AK", "claim_price"].notna().any():
+        st.sidebar.success("Alaska state report: read. Claim uses its agreed prices.")
+    else:
+        st.sidebar.error("Alaska state report NOT read - the Alaska claim is only an estimate. Upload it in box 2.")
 page = st.sidebar.radio("Report", _report_options, index=1 if (main.provider == "EVERDRIVEN").all() else 0)
 names = {v: k for k, v in STATE_NAMES.items()}
 
