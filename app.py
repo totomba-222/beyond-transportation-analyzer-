@@ -350,7 +350,7 @@ if page in ("1) First report", "2) EverDriven report"):
     has_state = bool(len(rec) and (rec.state_source != "").any())
     label = SR.provider_label(main)
     st.header(f"{_provider_view} report")
-    _page_adjustments = res.adjustments if _provider_view == "First" else None
+    _page_adjustments = SR.provider_adjustments(res.adjustments, main)
     o = SR.first_overview(main, _page_adjustments); c = st.columns(4)
     c[0].metric("Total trips", f"{o['Trips']:,}"); c[1].metric("Total revenue", money(o["Revenue"])); c[2].metric("Drivers", f"{o['Drivers']:,}"); c[3].metric("Miles", f"{o['Miles']:,.0f}")
     if main.provider.nunique() > 1:
@@ -358,6 +358,8 @@ if page in ("1) First report", "2) EverDriven report"):
         st.subheader("Totals by state and provider"); show(SR.state_provider_table(main), title="Totals by state and provider")
     t = SR.first_state_table(main); st.subheader("Totals by state" + (" (all providers combined)" if main.provider.nunique() > 1 else "")); show(t, title="Totals by state")
     st.bar_chart(t.set_index("State")[["Revenue"]])
+    if _main_all.provider.nunique() > 1:
+        st.subheader("All states together - First + EverDriven"); show(SR.state_provider_table(_main_all), title="All states - First and EverDriven")
     rs, rgrp, rdrv, rdet = SR.first_rate_audit(main, ak_rate, err=err_price)
     if rs["Trips below official rate"]:
         st.subheader(f"Alaska rate check - trips paid below the official price")
@@ -395,7 +397,7 @@ if page in ("1) First report", "2) EverDriven report"):
     sheets = {"Overall": pd.DataFrame([o]), "By provider": SR.provider_table(main), "By state and provider": SR.state_provider_table(main), "By state": t, "Price check": pcs, "Price check detail": _claim_detail, **({"Alaska claim": rdet, "Alaska claim by driver": rdrv} if len(rdet) else {})}
     for code in main.state.unique(): sheets[STATE_NAMES.get(code, code)[:28]] = SR.first_state_detail(main, code)
     st.download_button("⬇️ Excel (totals + detail per state)", EG.build_workbook(sheets), "First_Report.xlsx", XLSX)
-    pdf_button(f"{label} report", "first_report", lambda: PG.first_report(main, adjustments=res.adjustments, rate=ak_rate, err=err_price, with_book=True, states_with_report=set(rec[rec.state_source != ""].state), rec=rec))
+    pdf_button(f"{label} report", "first_report", lambda: PG.first_report(main, all_main=_main_all, adjustments=_page_adjustments, rate=ak_rate, err=err_price, with_book=True, states_with_report=set(rec[rec.state_source != ""].state), rec=rec))
 
 # ------------------------------------------------------------------ page 2
 elif page.startswith("2"):
@@ -454,10 +456,10 @@ elif page == _general_labels["discrepancy"]:
     sheets = {"Matching results": _match, "Revenue bridge": SR.revenue_bridge(rec, ak_rate, err_price), "Summary": t}
     for code in rec[rec.state_source != ""].state.unique():
         a, s, f = SR.discrepancy_sections(rec, code); nm = STATE_NAMES.get(code, code)
-        if not (len(a) or len(s) or len(f)): continue
+        cl, ot = SR.claim_split(rec, code, ak_rate, err_price)
+        if not (len(a) or len(s) or len(f) or len(cl)): continue
         with st.expander(f"{nm}: {len(a)} price differences, {len(s)} state-only trips, {len(f)} First-only trips"):
-            cl, ot = SR.claim_split(rec, code, ak_rate, err_price)
-            if len(cl): st.markdown(f"**Claim to First: trips short by the fixed ${ak_rate-err_price:,.2f} (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)**"); show(cl)
+            if len(cl): st.markdown("**Claim to First: trips paid below the agreed price**"); show(cl)
             pp_, pd_, po_ = SR.price_diff_claim(rec, code, ak_rate, err_price)
             if len(pp_): st.markdown("**Claim to First/EverDriven: trips paid LESS than the state report price**"); show(pp_, title=f"{nm} - claim by price"); show(pd_, title=f"{nm} - claim by driver"); sheets[f"{code} claim"[:31]] = pp_
             if len(po_): st.markdown("**Provider paid MORE than the state report (no claim - information)**"); show(po_)

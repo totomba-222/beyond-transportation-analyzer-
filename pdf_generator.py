@@ -400,7 +400,7 @@ def _add_disc(R_, rec, rate=45.0, err=None):
         nm = STATE_NAMES.get(code, code); a, s, f = SR.discrepancy_sections(rec, code)
         claim, other = SR.claim_split(rec, code, rate, err)
         if len(claim):
-            R_.table(claim, f"{nm} - CLAIM TO FIRST: trips short by the fixed ${rate-SR._err(err):,.2f} (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)", font=8)
+            R_.table(claim, f"{nm} - CLAIM TO FIRST: trips paid below the agreed price", font=8)
             d = SR.claim_by_driver(rec, code, rate, err)
             if len(d): R_.table(d, f"{nm} - claim by driver (trip-by-trip detail is in the Excel file)", font=7)
         so = SR.state_only_by_driver(rec, code)
@@ -513,10 +513,19 @@ def consolidated_summary_tables(main, rec, book=None, rate=45.0, err=None):
             policy_price = a.exp_revenue.sum(min_count=1) if a.exp_revenue.notna().any() else np.nan
         price_diff = net_pay - policy_price if pd.notna(net_pay) and pd.notna(policy_price) else np.nan
         claim = max(policy_price - net_pay, 0.0) if pd.notna(net_pay) and pd.notna(policy_price) else np.nan
+        # Alaska: trips paid below the state report's agreed price are owed even when the revenue column equals the payment
+        if len(rr) and "state_claim_price" in rr.columns:
+            short = (rr.loc[rr.state == "AK", "state_claim_price"] - rr.loc[rr.state == "AK", "main_revenue"]).round(2)
+            if (short > 0).any():
+                claim = (0.0 if pd.isna(claim) else claim) + short[short > 0].sum()
         payments = rr.driver_payment.sum(min_count=1) if len(rr) else np.nan
-        profit = (rr.state_revenue - rr.driver_payment).sum(min_count=1) if len(rr) and rr.state_revenue.notna().any() else np.nan
+        profit = rr.state_revenue.sum(min_count=1) - rr.driver_payment.sum(min_count=1) if len(rr) and rr.state_revenue.notna().any() else np.nan
         base = rr.state_revenue.sum(min_count=1) if len(rr) else np.nan
         margin = profit / base * 100 if pd.notna(profit) and pd.notna(base) and base else np.nan
+        shown = rr.state_revenue.sum(min_count=1) if len(rr) else np.nan
+        rest = m[~m.state.isin(rr[rr.state_revenue.notna()].state.unique())].main_amount if len(m) else pd.Series(dtype=float)
+        if len(rest):
+            shown = (0.0 if pd.isna(shown) else shown) + rest.sum()
         above = np.nan; nonconforming = np.nan; policy_profit = np.nan; policy_margin = np.nan; loss = np.nan; not_checked = np.nan
         if has_rep:
             try:
@@ -533,7 +542,7 @@ def consolidated_summary_tables(main, rec, book=None, rate=45.0, err=None):
         return {"Level": label, "Provider": provider or "Company (First + EverDriven)", "State": STATE_NAMES.get(state, state) if state else "All states",
                 "Drivers": int(m.driver.nunique()) if len(m) else 0, "Trips": int(len(m)), "Miles": m.miles.sum(min_count=1) if len(m) and "miles" in m else np.nan,
                 "Revenue paid by provider": net_pay, "Spiff": spiff,
-                "Expected revenue / amount to request": policy_price,
+                "Expected revenue / amount to request": policy_price, "Revenue shown": shown,
                 "Price difference (paid - expected)": price_diff,
                 "Amount to request from provider": claim,
                 "Expected driver payments": payments,
@@ -558,14 +567,14 @@ def consolidated_summary_tables(main, rec, book=None, rate=45.0, err=None):
         d = pd.DataFrame(rows, columns=cols)
         if d.empty: return d
         denom_trips = float(d["Trips"].sum()) if company_row else np.nan
-        denom_rev = pd.to_numeric(d["Expected revenue / amount to request"], errors="coerce").sum(min_count=1) if company_row else np.nan
+        denom_rev = pd.to_numeric(d["Revenue shown"], errors="coerce").sum(min_count=1) if company_row else np.nan
         if not company_row:
             p_trips = d.groupby("Provider")["Trips"].transform("sum")
-            p_rev = d.groupby("Provider")["Expected revenue / amount to request"].transform("sum")
+            p_rev = d.groupby("Provider")["Revenue shown"].transform("sum")
         else:
             p_trips = pd.Series(denom_trips, index=d.index)
             p_rev = pd.Series(denom_rev, index=d.index)
-        rev = pd.to_numeric(d["Expected revenue / amount to request"], errors="coerce")
+        rev = pd.to_numeric(d["Revenue shown"], errors="coerce")
         out = pd.DataFrame({
             "Provider": d["Provider"],
             "State": d["State"],
@@ -738,7 +747,7 @@ def consolidated_summary_report(main, rec, book=None, rate=45.0, err=None):
     R_.p("<b>Management interpretation:</b> this report is summary-only and contains no trip-level rows. First and EverDriven are separated into clearly named provider reports. Contract price is evaluated using the matched trip/route and its reported miles where a mile-based rule applies; a route or district/address change must be reviewed as a new negotiated route rather than automatically treated as an error. Spiff is shown separately and is not added twice to provider revenue.")
     for key, title in (("providers", "First and EverDriven consolidated totals"), ("company", "Company total - First + EverDriven"), ("states", "State totals within each provider report")):
         if len(tabs[key]):
-            R_.table(tabs[key].head(2) if key == "providers" else tabs[key], title, font=6.5, add_total=(key != "providers"), note="This is an executive summary, not a trip list. Revenue = state-report/current-policy revenue used for the financial result. Driver payments = expected payments to drivers. Amount to request from provider = positive unpaid shortfall only. Trips % of provider and Revenue % of provider compare each First state with First total, and each EverDriven state with EverDriven total. Current profit = revenue minus driver payments; margin = profit divided by aggregated revenue.")
+            R_.table(tabs[key].head(2) if key == "providers" else tabs[key], title, font=6.5, add_total=(key != "providers"), note="This is an executive summary, not a trip list. Revenue = state-report revenue, or what the provider paid where no state report is uploaded. Profit and margin cover only states with a state report. Driver payments = expected payments to drivers. Amount to request from provider = positive unpaid shortfall only. Trips % of provider and Revenue % of provider compare each First state with First total, and each EverDriven state with EverDriven total. Current profit = revenue minus driver payments; margin = profit divided by aggregated revenue.")
     p = tabs["providers"].copy()
     if len(p) and "Amount to request from provider" in p.columns:
         p = p[["Provider", "Amount to request from provider"]].dropna()
@@ -1340,8 +1349,8 @@ def state_full_report(code, main, rec, hist, book, rate=45.0, err=None, week=Non
     return SP.state_report_pdf(D, hist, week, rate, err, max_pages)
 
 
-def first_report(main, label=None, adjustments=None, rate=None, err=None, with_book=False, states_with_report=(), rec=None):
+def first_report(main, label=None, adjustments=None, rate=None, err=None, with_book=False, states_with_report=(), rec=None, all_main=None):
     """First / EverDriven report, simple and calm: totals, by state, trips paid below the agreed price. (The previous long version is first_report_long.)"""
     import simple_pdf as SP
     import ratebook as RB
-    return SP.first_report_pdf(main, label, adjustments, rate if rate else 45.0, err, rec, RB.load() if (with_book or rec is not None) else None)
+    return SP.first_report_pdf(main, label, adjustments, rate if rate else 45.0, err, rec, RB.load() if (with_book or rec is not None) else None, all_main)

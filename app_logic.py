@@ -94,6 +94,8 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
         _price = {r["main_source"]: r["state_claim_price"] for r in res.rec.to_dict("records") if r.get("main_source") and pd.notna(r.get("state_claim_price"))}
         _src = res.main.src_file.astype(str) + "#" + res.main.src_sheet.astype(str) + "!" + res.main.src_row.astype(str)
         res.main["claim_price"] = _src.map(_price).astype(float)
+        _cost = res.rec.state_source.fillna("").ne("") & res.rec.driver_payment.notna() & res.rec.profit.isna()
+        res.rec.loc[_cost, "profit"] = res.rec.loc[_cost, "state_revenue"].fillna(0) - res.rec.loc[_cost, "driver_payment"]
         res.rec["region"] = [C.region_label(s, t) for s, t in zip(res.rec.state, res.rec.trip_name)]
     else:
         res.rec = pd.DataFrame()

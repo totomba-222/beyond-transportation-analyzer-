@@ -23,6 +23,25 @@ def first_overview(main, adjustments=None):
     return o
 
 
+def provider_adjustments(adjustments, main):
+    """Only the adjustment rows that come from this provider's own uploaded files."""
+    if adjustments is None or not len(adjustments) or "Source" not in adjustments.columns:
+        return adjustments
+    return adjustments[adjustments.Source.astype(str).str.split("#").str[0].isin(set(main.src_file.astype(str)))]
+
+
+def with_agreed_price(rec, code):
+    """Alaska: where the state report carries an agreed price above what was paid, that price is the official one."""
+    if code != "AK" or "state_claim_price" not in rec.columns:
+        return rec
+    r = rec.copy()
+    m = (r.state == code) & r.main_revenue.notna() & (r.state_claim_price - r.main_revenue > 0.004)
+    r.loc[m, "state_revenue"] = r.loc[m, "state_claim_price"]
+    r.loc[m, "revenue_difference"] = r.loc[m, "main_revenue"] - r.loc[m, "state_claim_price"]
+    r.loc[m, "audit_status"] = "REVENUE MISMATCH"
+    return r
+
+
 def first_state_table(main):
     g = main.groupby("state").agg(Trips=("main_amount", "size"), Drivers=("driver", "nunique"), Miles=("miles", "sum"),
                                   Revenue=("main_amount", lambda s: s.sum(min_count=1))).reset_index()
@@ -117,6 +136,7 @@ def state_trip_detail(rec, code):
 
 
 def discrepancy_summary(rec):
+    rec = with_agreed_price(rec, "AK")
     r = rec[rec.state_source.ne("") | rec.main_source.ne("")]; rows = []
     for code, g in r[r.audit_status != "STATE REPORT NOT UPLOADED"].groupby("state"):
         d = g[g.audit_status == "REVENUE MISMATCH"]; ms = g[g.audit_status == "MISSING FROM STATE REPORT"]
@@ -193,9 +213,10 @@ def ensure_total(df, label_col=None):
                     num = pd.to_numeric(df["Profit (Agreed)"], errors="coerce").sum(min_count=1)
                     row[c] = num / den * 100 if pd.notna(num) and den else np.nan
                 elif lc == "margin %" and "Profit" in df.columns and "Revenue" in df.columns:
-                    den = pd.to_numeric(df["Revenue"], errors="coerce").sum(min_count=1)
+                    # only revenue of rows that have a profit (states with a state report) belongs in the denominator
                     num = pd.to_numeric(df["Profit"], errors="coerce").sum(min_count=1)
-                    row[c] = num / den * 100 if pd.notna(num) and den else np.nan
+                    den = pd.to_numeric(df.loc[pd.to_numeric(df["Profit"], errors="coerce").notna(), "Revenue"], errors="coerce").sum(min_count=1)
+                    row[c] = df[c].iloc[0] if len(df) == 1 else (num / den * 100 if pd.notna(num) and den else np.nan)
                 else:
                     row[c] = 100.0 if lc.endswith("%") or "share" in lc else np.nan
             else:
@@ -205,6 +226,7 @@ def ensure_total(df, label_col=None):
 
 def discrepancy_sections(rec, code):
     """(price differences, in state report but not in First, in First but not in state report) - each with a TOTAL row."""
+    rec = with_agreed_price(rec, "AK")
     g = rec[rec.state == code]
     a = g[g.audit_status == "REVENUE MISMATCH"].sort_values(["driver", "date"])[["date", "driver", "trip_name", "main_miles", "main_revenue", "state_revenue", "revenue_difference"]]
     a.columns = ["Date", "Driver", "Trip Name", "Miles", "First Revenue", "State Revenue", "Difference (First - State)"]
@@ -256,12 +278,13 @@ def _tot(df, trips_col="Trips", sum_cols=()):
 def claim_split(rec, code, rate=45.0, err=None):
     """(claim, other): claim = trips whose OFFICIAL price equals the agreed rate (Alaska) but First paid less
     -> amount owed by First; other = every remaining price difference (needs review)."""
+    rec = with_agreed_price(rec, code)
     g = rec[(rec.state == code) & (rec.audit_status == "REVENUE MISMATCH")]
     if g.empty: return pd.DataFrame(), pd.DataFrame()
     t = g.groupby(["state_revenue", "main_revenue"]).agg(Trips=("revenue_difference", "size"), Owed=("revenue_difference", lambda x: -x.sum())).reset_index()
     t["Shortfall per trip"] = t.state_revenue - t.main_revenue
     t = t.rename(columns={"state_revenue": "Official price", "main_revenue": "Price paid by First", "Owed": "Total owed"})[["Trips", "Official price", "Price paid by First", "Shortfall per trip", "Total owed"]]
-    is_claim = ak_claim_mask(t["Price paid by First"], t["Official price"], rate, err).set_axis(t.index) if code == "AK" else pd.Series(False, index=t.index)
+    is_claim = (ak_claim_mask(t["Price paid by First"], t["Official price"], rate, err).set_axis(t.index) | ((t["Official price"] > t["Price paid by First"]) & ("state_claim_price" in rec.columns))) if code == "AK" else pd.Series(False, index=t.index)
     c, o = t[is_claim], t[~is_claim]
     return (_tot(c, sum_cols=["Total owed"]) if len(c) else c), (_tot(o, sum_cols=["Total owed"]) if len(o) else o)
 
@@ -286,8 +309,9 @@ def price_diff_claim(rec, code, rate=45.0, err=None):
 
 
 def claim_by_driver(rec, code, rate=45.0, err=None):
+    rec = with_agreed_price(rec, code)
     g = rec[(rec.state == code) & (rec.audit_status == "REVENUE MISMATCH")]
-    if code == "AK": g = g[ak_claim_mask(g.main_revenue, g.state_revenue, rate, err).set_axis(g.index)]
+    if code == "AK": g = g[ak_claim_mask(g.main_revenue, g.state_revenue, rate, err).set_axis(g.index) | ((g.state_revenue > g.main_revenue) & ("state_claim_price" in g.columns))]
     else: return pd.DataFrame()
     if g.empty: return pd.DataFrame()
     t = g.groupby("driver").agg(Trips=("revenue_difference", "size"), Miles=("main_miles", "sum"), Owed=("revenue_difference", lambda x: -x.sum())).reset_index()

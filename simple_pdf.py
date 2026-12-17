@@ -423,7 +423,7 @@ def _chart_claims(c):
     return _img(fig, 170)
 
 
-def first_report_pdf(main, label=None, adjustments=None, rate=45.0, err=None, rec=None, book=None):
+def first_report_pdf(main, label=None, adjustments=None, rate=45.0, err=None, rec=None, book=None, all_main=None):
     label = label or SR.provider_label(main)
     doc = _Doc(f"{label} report", f"All states  |  {PG._period(main)}")
     o = SR.first_overview(main, adjustments)
@@ -437,6 +437,10 @@ def first_report_pdf(main, label=None, adjustments=None, rate=45.0, err=None, re
     doc.add(doc.h2("By state"), table(["State", "Trips", "Revenue", "Revenue / trip", "% of trips", "% of revenue"],
             [[r.State, num(r.Trips), usd(r.Revenue), usd(r._6), pct(r._7), pct(r._8)] for r in t.itertuples()], [20, 9, 16, 13, 10, 11], ["L", "R", "R", "R", "R", "R"], bold_last=True))
     doc.add(Spacer(1, 8), _chart_first(t))
+    if all_main is not None and all_main.provider.nunique() > 1:
+        at_ = SR.first_state_table(all_main)
+        doc.add(doc.h2("All states together - First + EverDriven"), table(["State", "Trips", "Revenue"],
+                [[r.State, num(r.Trips), usd(r.Revenue)] for r in at_.itertuples()], [30, 12, 18], ["L", "R", "R"], bold_last=True))
     un = main[main.state.isin(["Unassigned", "NEEDS REVIEW"])]
     if len(un): doc.add(Spacer(1, 4), doc.p(f"{len(un):,} trips ({escape(usd(un.main_amount.sum()))}) of {un.driver.nunique()} drivers have no state yet. Upload the state reports or assign the drivers in the app.", NOTE))
 
