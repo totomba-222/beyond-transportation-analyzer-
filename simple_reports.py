@@ -413,15 +413,21 @@ def first_rate_audit(main, rate=45.0, state="AK", err=None):
     delta = round(rate - paid, 2)
     # a claim = price paid >= 42.50 and ending in .50 (the fixed $2.50 is missing): 42.50->45, 47.50->50, 82.50->85
     is_c = (s_all.main_amount >= paid - 0.005) & ((s_all.main_amount % 1 - 0.5).abs() < 0.005)
+    # the agreed price written in the state report (when it is uploaded) is the true price of that trip and wins over the .50 rule
+    agreed = s_all["claim_price"] if "claim_price" in s_all.columns else pd.Series(np.nan, index=s_all.index)
+    official = agreed.where(agreed.notna(), s_all.main_amount + delta).astype(float)
+    short = (official - s_all.main_amount).round(2)
+    is_c = (agreed.notna() & (short > 0.004)) | (agreed.isna() & is_c)
     g = s_all[is_c].copy()
-    oth = s_all[(s_all.main_amount < rate - 0.005) & ~is_c]
+    g["official"], g["short"] = official[is_c], short[is_c]
+    oth = s_all[(s_all.main_amount < rate - 0.005) & ~is_c & agreed.isna()]
     empty = pd.DataFrame()
     other = {"Other trips below the rate (not claimed)": len(oth), "Their shortfall (not claimed)": (rate - oth.main_amount).sum() if len(oth) else 0.0,
              "Other prices (not claimed)": ", ".join(f"${p:,.2f} x{n}" for p, n in oth.main_amount.value_counts().sort_index().items())}
     if g.empty: return {"Trips below official rate": 0, "Total owed": 0.0, "Alaska trips in report": len(s_all), **other}, empty, empty, empty
-    g["official"] = g.main_amount + delta; g["short"] = delta
-    grp = g.groupby("main_amount").agg(Trips=("short", "size"), Owed=("short", "sum")).reset_index()
-    grp["Official price"] = grp.main_amount + delta; grp["Shortfall per trip"] = delta
+    grp = g.groupby(["main_amount", "official"]).agg(Trips=("short", "size"), Owed=("short", "sum")).reset_index()
+    grp["Shortfall per trip"] = grp.official - grp.main_amount
+    grp = grp.rename(columns={"official": "Official price"})
     grp = grp.rename(columns={"main_amount": "Price paid", "Owed": "Total owed"})[["Trips", "Official price", "Price paid", "Shortfall per trip", "Total owed"]]
     drv = g.groupby("driver_disp").agg(Trips=("short", "size"), Miles=("miles", "sum"), Owed=("short", "sum")).reset_index()
     drv.columns = ["Driver", "Trips", "Miles", "Total owed"]

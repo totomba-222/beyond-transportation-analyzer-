@@ -161,9 +161,9 @@ st.caption("Professional financial and operations audit dashboard")
 ss = st.session_state; ss.setdefault("overrides", {}); ss.setdefault("colmap", {}); ss.setdefault("editable_map", {})
 with st.sidebar:
     st.subheader("1) First / EverDriven reports")
-    mfiles = st.file_uploader("Upload First or EverDriven reports", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="m")
+    mfiles = st.file_uploader("Upload First or EverDriven reports", accept_multiple_files=True, key="m")
     st.subheader("2) State reports")
-    sfiles = st.file_uploader("Upload state reports (optional)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="s")
+    sfiles = st.file_uploader("Upload state reports (optional)", accept_multiple_files=True, key="s")
     ak_rate = st.number_input("Official Alaska rate ($)", value=45.0, step=0.5)
     err_price = st.number_input("Lowest price paid in error ($) - trips at/above it ending in .50 are claimed", value=42.5, step=0.5)
     st.subheader("3) Saved driver map (optional)")
@@ -331,7 +331,8 @@ _general_labels = {
     "driver": f"{len(_state_labels) + 9}) Driver report",
 }
 _report_options = ["1) First report", "2) EverDriven report", *_state_labels.keys(), _consolidated_label, *_general_labels.values()]
-page = st.sidebar.radio("Report", _report_options)
+# open on the provider that was actually uploaded (EverDriven-only uploads must not land on an empty First page)
+page = st.sidebar.radio("Report", _report_options, index=1 if (main.provider == "EVERDRIVEN").all() else 0)
 names = {v: k for k, v in STATE_NAMES.items()}
 
 # ------------------------------------------------------------------ page 1
@@ -343,6 +344,9 @@ if page in ("1) First report", "2) EverDriven report"):
     _rec_provider = _rec_provider.where(_rec_provider.str.strip().ne(""), rec.state.map(PG.provider_of) if "state" in rec.columns else _rec_provider).astype(str).str.casefold()
     main = _main_all[_main_provider == _provider_view.casefold()].copy()
     rec = _rec_all[_rec_provider == _provider_view.casefold()].copy()
+    if main.empty:
+        st.header(f"{_provider_view} report")
+        st.info(f"No {_provider_view} report is uploaded. Choose the other provider's report from the menu."); st.stop()
     has_state = bool(len(rec) and (rec.state_source != "").any())
     label = SR.provider_label(main)
     st.header(f"{_provider_view} report")
@@ -356,8 +360,8 @@ if page in ("1) First report", "2) EverDriven report"):
     st.bar_chart(t.set_index("State")[["Revenue"]])
     rs, rgrp, rdrv, rdet = SR.first_rate_audit(main, ak_rate, err=err_price)
     if rs["Trips below official rate"]:
-        st.subheader(f"Alaska rate check - trips short by the fixed ${ak_rate-err_price:,.2f} (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)")
-        c2 = st.columns(3); c2[0].metric(f"Trips paid ${err_price:,.2f}", f"{rs['Trips below official rate']:,}"); c2[1].metric("Total owed by the provider", money(rs["Total owed"])); c2[2].metric("Drivers affected", f"{rs['Drivers affected']:,}")
+        st.subheader(f"Alaska rate check - trips paid below the official price")
+        c2 = st.columns(3); c2[0].metric("Trips paid below the official price", f"{rs['Trips below official rate']:,}"); c2[1].metric("Total owed by the provider", money(rs["Total owed"])); c2[2].metric("Drivers affected", f"{rs['Drivers affected']:,}")
         show(rgrp, title="Alaska claim by price")
         if rs["Other trips below the rate (not claimed)"]:
             st.info(f"{rs['Other trips below the rate (not claimed)']} other Alaska trips were paid below the rate at a different price ({rs['Other prices (not claimed)']}) - NOT part of this claim (shortfall {money(rs['Their shortfall (not claimed)'])}).")

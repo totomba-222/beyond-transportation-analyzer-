@@ -341,9 +341,9 @@ def _add_first(R_, main, label, adjustments=None, rate=None, err=None, with_book
         s, grp, drv, _ = SR.first_rate_audit(main, rate, err=err)
         if s["Trips below official rate"]:
             R_.section("L"); R_.h1(f"Alaska rate check ({label} report only)")
-            R_.p(f"{s['Trips below official rate']} Alaska trips of {s['Alaska trips in report']} were short by the fixed ${rate-SR._err(err):,.2f} each (price ending in .50, at least ${SR._err(err):,.2f}). "
+            R_.p(f"{s['Trips below official rate']} Alaska trips of {s['Alaska trips in report']} were paid below the official price (the state report agreed price; without it, the fixed ${rate-SR._err(err):,.2f} rule). "
                  f"Total owed by the provider: <b>{usd(s['Total owed'])}</b>. Trip-by-trip detail is in the Excel file.")
-            R_.table(grp, f"Claim: trips short by the fixed ${rate-SR._err(err):,.2f} (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)", font=8); R_.table(drv, "Claim by driver", font=7)
+            R_.table(grp, "Claim: trips paid below the official price", font=8); R_.table(drv, "Claim by driver", font=7)
             if s["Other trips below the rate (not claimed)"]:
                 R_.p(f"Note: {s['Other trips below the rate (not claimed)']} other Alaska trips were paid below the rate at a different price ({s['Other prices (not claimed)']}); "
                      f"they are not part of this claim (shortfall {usd(s['Their shortfall (not claimed)'])}).")
@@ -800,8 +800,8 @@ def state_full_report_long(code, main, rec, hist, book, rate=45.0, err=None, wee
         if code == "AK":
             s, grp, drv, _ = SR.first_rate_audit(ms, rate, err=err)
             if s["Trips below official rate"]:
-                R_.p(f"Alaska claim: {s['Trips below official rate']} trips of {s['Alaska trips in report']} were short by the fixed ${rate-SR._err(err):,.2f} each (price ending in .50, at least ${SR._err(err):,.2f}). Total owed: <b>{usd(s['Total owed'])}</b>.")
-                R_.table(grp, f"Claim: trips short by the fixed ${rate-SR._err(err):,.2f} (paid 42.50 vs 45, 47.50 vs 50, 82.50 vs 85...)", font=8); R_.table(drv, "Claim by driver", font=7)
+                R_.p(f"Alaska claim: {s['Trips below official rate']} trips of {s['Alaska trips in report']} were paid below the official price (the state report agreed price; without it, the fixed ${rate-SR._err(err):,.2f} rule). Total owed: <b>{usd(s['Total owed'])}</b>.")
+                R_.table(grp, "Claim: trips paid below the official price", font=8); R_.table(drv, "Claim by driver", font=7)
     else:
         R_.p("No trips for this state in the uploaded reports.")
     R_.section("L")

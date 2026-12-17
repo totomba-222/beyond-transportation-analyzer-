@@ -38,6 +38,18 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
     """main_files/state_files: list of (filename, bytes). state_overrides: {filename: state code}."""
     S = {**DEFAULT_SETTINGS, **(settings or {})}
     res, seen = Result(), {}
+    # files saved by a phone often lose their extension: recognise the type from the content
+    def _ext(name, data):
+        low = name.lower()
+        if low.endswith((".pdf", ".xlsx", ".xls", ".csv")):
+            return name
+        if data[:4] == b"%PDF":
+            return name + ".pdf"
+        if data[:2] == b"PK":
+            return name + ".xlsx"
+        return name
+    main_files = [(_ext(n, d), d) for n, d in main_files]
+    state_files = [(_ext(n, d), d) for n, d in state_files]
     def take(lst, role):
         out = []
         for name, data in lst:
@@ -78,6 +90,10 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
     if len(res.main):
         res.main = C.classify(res.main, res.st, editable_map)
         res.rec = R.reconcile_all(res.main, res.st, S)
+        # copy the state report's agreed price onto the matching provider trip, so every claim uses it
+        _price = {r["main_source"]: r["state_claim_price"] for r in res.rec.to_dict("records") if r.get("main_source") and pd.notna(r.get("state_claim_price"))}
+        _src = res.main.src_file.astype(str) + "#" + res.main.src_sheet.astype(str) + "!" + res.main.src_row.astype(str)
+        res.main["claim_price"] = _src.map(_price).astype(float)
         res.rec["region"] = [C.region_label(s, t) for s, t in zip(res.rec.state, res.rec.trip_name)]
     else:
         res.rec = pd.DataFrame()

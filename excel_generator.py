@@ -14,6 +14,8 @@ def _drop_total_rows(df):
 
 def build_workbook(frames: dict) -> bytes:
     buf = io.BytesIO()
+    if not frames:
+        frames = {"No data": pd.DataFrame({"Note": ["No records for this report."]})}
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
         for name, df in frames.items():
             df = _drop_total_rows(df.copy())
