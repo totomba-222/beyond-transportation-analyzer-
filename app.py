@@ -160,7 +160,7 @@ st.title("Beyond Transportation | Financial & Operations Audit")
 st.caption("Professional financial and operations audit dashboard")
 ss = st.session_state; ss.setdefault("overrides", {}); ss.setdefault("colmap", {}); ss.setdefault("editable_map", {})
 with st.sidebar:
-    st.caption("Version 8")
+    st.caption("Version 9")
     try:
         import learned_store as _LS
         _l = _LS.load()

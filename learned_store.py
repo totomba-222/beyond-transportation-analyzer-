@@ -97,17 +97,25 @@ def _empty():
 def load():
     _remote_restore_if_missing()
     p = path()
+    seed_p = Path(__file__).resolve().parent / "learned_seed.json"        # knowledge shipped with the app: always the base
     try:
-        key = (str(p), p.stat().st_mtime_ns)
+        key = (str(p), p.stat().st_mtime_ns if p.exists() else 0, seed_p.stat().st_mtime_ns if seed_p.exists() else 0)
     except OSError:
-        return _empty()
+        key = (str(p), 0, 0)
     if _cache["key"] == key:
         return _cache["data"]
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-        d = {**_empty(), **d}
-    except Exception:
-        d = _empty()
+    d = _empty()
+    for src in (seed_p, p):                                              # the app's own learning on top of the seed
+        try:
+            x = json.loads(src.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        d["drivers"].update(x.get("drivers", {})); d["manual"].update(x.get("manual", {}))
+        for k, v in x.get("schools", {}).items():
+            for s_, n in v.items():
+                d["schools"].setdefault(k, {}); d["schools"][k][s_] = max(d["schools"][k].get(s_, 0), n)
+        if src is p:
+            d["seen"] = x.get("seen", [])
     _cache.update(key=key, data=d)
     return d
 

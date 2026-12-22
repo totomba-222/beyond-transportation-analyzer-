@@ -1,0 +1,762 @@
+{
+ "drivers": {
+  "abdelaziz dafi": "NM",
+  "abdelsalam ahmed elbatran": "NM",
+  "adam ait azzat": "NM",
+  "adonis gonzalez": "NM",
+  "alexis santos": "NM",
+  "angely wladiuska carrero": "NM",
+  "ayman awad": "NM",
+  "azizahmad joyan": "NM",
+  "brahim bouhamadi": "NM",
+  "christine abrego leyva": "NM",
+  "danier requejo": "NM",
+  "dayanys pie rodriguez": "NM",
+  "dianelis dr la caridad delgado san juan": "NM",
+  "fathi aloui": "NM",
+  "fitsum t tessema": "NM",
+  "hector eduardo claro tamayo": "NM",
+  "hiter requejo pena": "NM",
+  "irvin diego llanes": "NM",
+  "juan fuenmayor": "NM",
+  "jumana f naser": "NM",
+  "khalil asfan": "NM",
+  "lazaro raciel rosendo": "NM",
+  "lucia c rosendo": "NM",
+  "mayelin rives santiesteban": "NM",
+  "mohamed o eldwansy": "NM",
+  "mohammad m al bitari": "NM",
+  "mourad adil": "NM",
+  "nafeesa hakimi": "NM",
+  "niazbina joyan": "NM",
+  "radwan soueidan": "NM",
+  "raisa rosendo": "NM",
+  "robert luis cabrera ibargoyin": "NM",
+  "rodney perez": "NM",
+  "tarek m beltagy": "NM",
+  "wilder antonio montejo arencibia": "NM",
+  "yaremys rodriguez rosendo": "NM",
+  "yasmany carmona luna": "NM",
+  "yoel graveran": "NM",
+  "yosmer armando carrero": "NM",
+  "yuder casanova robles": "NM",
+  "zajary laza chapotin": "NM",
+  "zeinab ali": "NM",
+  "zohra joyan": "NM",
+  "awad ali arbab": "IL",
+  "judith mutalegwa kizungu": "IL",
+  "martin bugere": "IL",
+  "abdalrahman omer fadlalla": "N.CA",
+  "abdulgaleel a albadani": "N.CA",
+  "abdullah ahmed eissa": "N.CA",
+  "abdulrahman alnagar alnagar": "N.CA",
+  "abeer ahmad dhaifallah": "N.CA",
+  "adeeb saleh anagar": "N.CA",
+  "ahmed musaad almakkawi": "N.CA",
+  "alal mohammed bosh": "N.CA",
+  "ali h ibrahim": "N.CA",
+  "ali saleh hassan": "N.CA",
+  "alsadig m mohammed": "N.CA",
+  "amer ali alabshalah": "N.CA",
+  "ammar alammari": "N.CA",
+  "asma mohammed alhamdani": "N.CA",
+  "farah tariq": "N.CA",
+  "fares ameen alshalh": "N.CA",
+  "habes al tayyeb": "N.CA",
+  "hanan hassan almalahi": "N.CA",
+  "hassan mahmoud hassan": "N.CA",
+  "hesham alrawhani": "N.CA",
+  "hiadar elsayed": "N.CA",
+  "ibrahim mahmoud hassan mohamed": "N.CA",
+  "ibrahim m elsayed": "N.CA",
+  "karen fiorella kajatt zavala": "N.CA",
+  "lulit girma bune": "N.CA",
+  "mohamed hussein altayeb abdalla": "N.CA",
+  "mohamed omar ali": "N.CA",
+  "mohamed omir": "N.CA",
+  "mohamedzahir bakar bakar": "N.CA",
+  "mohammed a i hejab": "N.CA",
+  "mohammed h adam": "N.CA",
+  "mohaned abdelazim ahmed elwali": "N.CA",
+  "mustafa ali albarea": "N.CA",
+  "nagi alnaeem": "N.CA",
+  "nagibah e alghazali": "N.CA",
+  "omer mustafa": "N.CA",
+  "omer omer": "N.CA",
+  "rashid masood malik": "N.CA",
+  "salah hassan": "N.CA",
+  "salwa saleh anagar": "N.CA",
+  "samir m abas": "N.CA",
+  "sheikh shahzaib anwar": "N.CA",
+  "siddieg basher khair": "N.CA",
+  "snose omar hamid ali": "N.CA",
+  "solomon bekkele": "N.CA",
+  "sultan alhalemi": "N.CA",
+  "wadah alomaisi alomaisi": "N.CA",
+  "yeshi challa": "N.CA",
+  "yousef yahya alzawkari": "N.CA",
+  "abba ahmat yaya nafi": "OR",
+  "abdirahman mohamud adan": "OR",
+  "abdoun abdulmutalb hassan abdoun": "OR",
+  "abdulazlz hamwl": "OR",
+  "adham hammadeh": "OR",
+  "adow mahmoud": "OR",
+  "ahmat hissein aboubakar": "OR",
+  "aicha orabi": "OR",
+  "alaa hassan alhalaqi": "OR",
+  "asalia azucena escobedo barrios de giron": "OR",
+  "basem chami": "OR",
+  "bashka hussein abdirahman": "OR",
+  "djamal ali alkhali": "OR",
+  "douglas omar giron": "OR",
+  "emad h zaki": "OR",
+  "getachew dadi areda": "OR",
+  "hadeel m al imam": "OR",
+  "hamzeh b sharaf": "OR",
+  "hanan mezher alhashimi": "OR",
+  "hasan ammar alkadi": "OR",
+  "hashmatullah alam": "OR",
+  "hussein ibrahim alsheikh": "OR",
+  "hussien al akraa": "OR",
+  "iayad nazmi mardinli": "OR",
+  "jaafar jaafar": "OR",
+  "jinan jasim": "OR",
+  "josias ndoumnigue": "OR",
+  "julie ali hussein": "OR",
+  "kassaye amaha medhin": "OR",
+  "katy martinez barboza": "OR",
+  "mahamat noh": "OR",
+  "maram issa ghallan": "OR",
+  "mohamad ali alakraa": "OR",
+  "nasri abdirahman hussen": "OR",
+  "ola h abd ali": "OR",
+  "sanoussi ali alkhali": "OR",
+  "thet naing tun": "OR",
+  "waeel al auosh": "OR",
+  "wesal m alemam": "OR",
+  "yahya alakraa": "OR",
+  "yaser a aldabh": "OR",
+  "zainab gheni": "OR"
+ },
+ "manual": {},
+ "schools": {
+  "sam barlow hs": {
+   "OR": 12
+  },
+  "burlingame creek sch": {
+   "OR": 24
+  },
+  "grant es": {
+   "N.CA": 10
+  },
+  "monte vista es": {
+   "NM": 16
+  },
+  "eugene field es": {
+   "NM": 40
+  },
+  "washington ms": {
+   "NM": 16
+  },
+  "bel air es": {
+   "NM": 24
+  },
+  "inez es": {
+   "NM": 10
+  },
+  "new futures hs": {
+   "NM": 12
+  },
+  "rio grande hs": {
+   "NM": 28
+  },
+  "edwards day prg": {
+   "OR": 56
+  },
+  "canyon creek ctr": {
+   "OR": 16
+  },
+  "wise transition prg": {
+   "OR": 4
+  },
+  "boones ferry sch": {
+   "OR": 20
+  },
+  "raincross spe": {
+   "S.CA": 9
+  },
+  "padtc ctr": {
+   "OR": 20
+  },
+  "kathryn jones harrison es": {
+   "OR": 8
+  },
+  "coronado es": {
+   "N.CA": 39
+  },
+  "deanza hs": {
+   "N.CA": 10
+  },
+  "ohlone es": {
+   "N.CA": 22
+  },
+  "lake es": {
+   "N.CA": 20
+  },
+  "redwood hs": {
+   "N.CA": 10
+  },
+  "phillips acdy": {
+   "N.CA": 20
+  },
+  "maya angelou acdy": {
+   "N.CA": 30
+  },
+  "star acdy": {
+   "N.CA": 10
+  },
+  "eleanor roosevelt hs": {
+   "S.CA": 8
+  },
+  "joan macy prg": {
+   "S.CA": 28
+  },
+  "kingsley es vernon ms elderberry es": {
+   "S.CA": 4
+  },
+  "wiltsey ms": {
+   "S.CA": 16
+  },
+  "canyon view school ss": {
+   "S.CA": 27
+  },
+  "albuquerque hs": {
+   "NM": 26
+  },
+  "rudolfo anaya es": {
+   "NM": 20
+  },
+  "montalvin es": {
+   "N.CA": 16
+  },
+  "arata creek sch": {
+   "OR": 20
+  },
+  "hoover ms": {
+   "NM": 20
+  },
+  "whittier es": {
+   "NM": 50
+  },
+  "salem heights es": {
+   "OR": 14
+  },
+  "stayton ms": {
+   "OR": 10
+  },
+  "patton ms": {
+   "OR": 34
+  },
+  "ace contra costa": {
+   "N.CA": 29
+  },
+  "structured skills ctr": {
+   "OR": 36
+  },
+  "shaver es": {
+   "OR": 8
+  },
+  "springstone sch": {
+   "N.CA": 10
+  },
+  "leroy haynes bliss academy ss": {
+   "S.CA": 19
+  },
+  "ramona rcc hs": {
+   "S.CA": 7
+  },
+  "arlington regional learning center spe": {
+   "S.CA": 5
+  },
+  "pachappa es": {
+   "S.CA": 10
+  },
+  "dynamic hope spe": {
+   "S.CA": 49
+  },
+  "arlington hs": {
+   "S.CA": 47
+  },
+  "rcc lincoln hs": {
+   "S.CA": 4
+  },
+  "highland hs": {
+   "NM": 30
+  },
+  "quest acdy": {
+   "N.CA": 20
+  },
+  "dejean ms": {
+   "N.CA": 5
+  },
+  "mountain view es": {
+   "NM": 40,
+   "AK": 2
+  },
+  "del norte hs": {
+   "NM": 12
+  },
+  "john w north hs": {
+   "S.CA": 24
+  },
+  "castle view es": {
+   "S.CA": 20
+  },
+  "trillium north point": {
+   "OR": 20
+  },
+  "clemens primary sch": {
+   "OR": 20
+  },
+  "altus academy ss": {
+   "S.CA": 78
+  },
+  "bayhill hs": {
+   "N.CA": 9
+  },
+  "el cerrito hs": {
+   "N.CA": 6
+  },
+  "oaks ms": {
+   "S.CA": 8
+  },
+  "ontario international airport ctr": {
+   "S.CA": 1
+  },
+  "gage ms": {
+   "S.CA": 8
+  },
+  "oak grove ranch ctr": {
+   "S.CA": 22
+  },
+  "dekalb hs": {
+   "IL": 10
+  },
+  "los padillas es": {
+   "NM": 18
+  },
+  "hodgin es": {
+   "NM": 12
+  },
+  "montezuma es": {
+   "NM": 40
+  },
+  "longfellow es": {
+   "S.CA": 5,
+   "NM": 20
+  },
+  "renaissance community prep spe": {
+   "S.CA": 21
+  },
+  "gladstone hs": {
+   "OR": 8
+  },
+  "dolores gonzales es": {
+   "NM": 34
+  },
+  "wherry es": {
+   "NM": 2
+  },
+  "lowell es": {
+   "NM": 60
+  },
+  "arroyo del oso es": {
+   "NM": 18
+  },
+  "mary ann binford es": {
+   "NM": 20
+  },
+  "edward gonzales es helen cordero es": {
+   "NM": 20
+  },
+  "jimmy carter ms": {
+   "NM": 20
+  },
+  "alamosa es": {
+   "NM": 14
+  },
+  "cibola hs": {
+   "NM": 28
+  },
+  "mission avenue stem magnet es": {
+   "NM": 48
+  },
+  "cleveland ms": {
+   "NM": 16
+  },
+  "emerson es": {
+   "NM": 10
+  },
+  "mt view es": {
+   "S.CA": 10
+  },
+  "central ms": {
+   "S.CA": 4
+  },
+  "earhart ms": {
+   "S.CA": 3
+  },
+  "north salem hs": {
+   "OR": 20
+  },
+  "gresham hs": {
+   "OR": 28
+  },
+  "korematsu ms": {
+   "N.CA": 10
+  },
+  "hawthorne es": {
+   "NM": 20,
+   "S.CA": 10
+  },
+  "lew wallace es": {
+   "NM": 20
+  },
+  "edmund g ross es": {
+   "NM": 14
+  },
+  "sombra del monte es": {
+   "NM": 26
+  },
+  "jennings lodge es": {
+   "OR": 10
+  },
+  "point quest cmp": {
+   "N.CA": 10
+  },
+  "wheatley sch": {
+   "OR": 40
+  },
+  "dover es": {
+   "N.CA": 10
+  },
+  "john wetten es kraxberger ms": {
+   "OR": 16
+  },
+  "twality ms": {
+   "OR": 20
+  },
+  "highland es": {
+   "OR": 20
+  },
+  "sequoia falls acdy mark twain es": {
+   "OR": 8
+  },
+  "oak hill sch": {
+   "N.CA": 5
+  },
+  "helix sch": {
+   "N.CA": 10
+  },
+  "harrison es": {
+   "S.CA": 38
+  },
+  "taft es": {
+   "S.CA": 3
+  },
+  "apache es": {
+   "NM": 8
+  },
+  "camden": {
+   "N.CA": 8
+  },
+  "california school for the deaf riverside spe": {
+   "S.CA": 1
+  },
+  "atrisco heritage academy hs": {
+   "NM": 16
+  },
+  "serendipity sch": {
+   "OR": 20
+  },
+  "mcminnville hs": {
+   "OR": 14
+  },
+  "buel es": {
+   "OR": 6
+  },
+  "buel es patton ms": {
+   "OR": 6
+  },
+  "molalla river ms": {
+   "OR": 28
+  },
+  "golden west ms": {
+   "N.CA": 10
+  },
+  "dan o root ii es": {
+   "N.CA": 10
+  },
+  "meridian creek ms": {
+   "OR": 20
+  },
+  "fowler ms": {
+   "OR": 12
+  },
+  "harada es": {
+   "S.CA": 9
+  },
+  "lousia may alcott es": {
+   "S.CA": 7
+  },
+  "meadowlark day prg": {
+   "OR": 20
+  },
+  "bellehaven es": {
+   "NM": 30
+  },
+  "janet kahn es": {
+   "NM": 18
+  },
+  "madison ms": {
+   "NM": 10
+  },
+  "the winston knolls school ss": {
+   "IL": 11
+  },
+  "heron creek prg": {
+   "OR": 62
+  },
+  "gordon russell ms": {
+   "OR": 16
+  },
+  "norte vista west hs": {
+   "S.CA": 8
+  },
+  "mission view adult transition program atp ctr": {
+   "S.CA": 8
+  },
+  "jackson ms": {
+   "NM": 16
+  },
+  "poly hs": {
+   "S.CA": 5
+  },
+  "atlus acdy": {
+   "S.CA": 8
+  },
+  "cochiti es": {
+   "NM": 18
+  },
+  "volcano vista hs": {
+   "NM": 16
+  },
+  "berkeley hs": {
+   "N.CA": 10
+  },
+  "sunshine early childhood ctr": {
+   "S.CA": 10
+  },
+  "connect academy carol stream ss": {
+   "IL": 11
+  },
+  "sunset view es": {
+   "NM": 18
+  },
+  "groner es": {
+   "OR": 6
+  },
+  "oregon school for the deaf": {
+   "OR": 2
+  },
+  "kennedy ms": {
+   "NM": 8
+  },
+  "royal sunset atp": {
+   "N.CA": 10
+  },
+  "bay es": {
+   "N.CA": 10
+  },
+  "riverside city college rcc spe": {
+   "S.CA": 4
+  },
+  "benicia hs": {
+   "N.CA": 19
+  },
+  "wardlaw es": {
+   "N.CA": 5
+  },
+  "longview es": {
+   "S.CA": 5
+  },
+  "glendale american es": {
+   "S.CA": 4
+  },
+  "linden oaks prg district monitor juaquin hernandez stokoe elem prg": {
+   "S.CA": 10
+  },
+  "nex gen academy hs": {
+   "NM": 2
+  },
+  "bon view es": {
+   "S.CA": 4
+  },
+  "christian sorensen science acdy": {
+   "S.CA": 9
+  },
+  "georgia o keeffe es": {
+   "NM": 20
+  },
+  "learn acdy": {
+   "N.CA": 9
+  },
+  "balboa": {
+   "N.CA": 19
+  },
+  "knott creek sch": {
+   "OR": 14
+  },
+  "macarthur es": {
+   "NM": 20
+  },
+  "truman ms": {
+   "NM": 20
+  },
+  "jefferson es": {
+   "S.CA": 8
+  },
+  "powell valley es": {
+   "OR": 20
+  },
+  "mckinley ms": {
+   "NM": 20
+  },
+  "van buren ms": {
+   "NM": 16
+  },
+  "madison meadows ms": {
+   "S.CA": 4
+  },
+  "sierra of solano county": {
+   "N.CA": 10
+  },
+  "matthew turner es": {
+   "N.CA": 10
+  },
+  "san leandro hs": {
+   "N.CA": 7
+  },
+  "amity hs": {
+   "OR": 16
+  },
+  "transition prg": {
+   "N.CA": 10
+  },
+  "lift prg": {
+   "N.CA": 8
+  },
+  "palms es": {
+   "S.CA": 8
+  },
+  "george miller ctr": {
+   "N.CA": 10
+  },
+  "taylor ms": {
+   "NM": 10
+  },
+  "sierra vista es": {
+   "NM": 20
+  },
+  "mulino es": {
+   "OR": 10
+  },
+  "happy valley es river mill es": {
+   "OR": 8
+  },
+  "happy valley es": {
+   "OR": 2
+  },
+  "catalyst acdy": {
+   "N.CA": 10
+  },
+  "hollydale es": {
+   "OR": 10
+  },
+  "hillsboro hs": {
+   "OR": 6
+  },
+  "spectrum center chino hills spe": {
+   "S.CA": 10
+  },
+  "comanche es": {
+   "NM": 14
+  },
+  "hall es": {
+   "OR": 14
+  },
+  "eisenhower ms": {
+   "NM": 40
+  },
+  "kirtland es": {
+   "NM": 12
+  },
+  "wilson ms": {
+   "NM": 36
+  },
+  "archer academy of accelerated learning chtr": {
+   "NM": 6
+  },
+  "tomasita es": {
+   "NM": 20
+  },
+  "wendler ms": {
+   "AK": 32
+  },
+  "tyson es": {
+   "AK": 31
+  },
+  "act prg": {
+   "AK": 15
+  },
+  "college gate es": {
+   "AK": 56
+  },
+  "baxter es": {
+   "AK": 12
+  },
+  "eagle river es": {
+   "AK": 8
+  },
+  "chinook es": {
+   "AK": 15
+  },
+  "northwood es": {
+   "AK": 33
+  },
+  "russian jack es": {
+   "AK": 8
+  },
+  "east anchorage hs": {
+   "AK": 24
+  },
+  "muldoon es": {
+   "AK": 12
+  },
+  "bartlett hs": {
+   "AK": 2
+  },
+  "williwaw es": {
+   "AK": 4
+  },
+  "airport heights es": {
+   "AK": 8
+  },
+  "rogers park es": {
+   "AK": 4
+  },
+  "fairview es": {
+   "AK": 4
+  }
+ }
+}
