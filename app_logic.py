@@ -105,6 +105,14 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
     if len(res.main):
         res.main = C.classify(res.main, res.st, editable_map)
         res.rec = R.reconcile_all(res.main, res.st, S)
+        # remember what these state reports prove (driver -> state, school -> state) for the weeks when a report is missing
+        try:
+            import learned_store as LS
+            learned = LS.learn(res.main, res.st, [file_hash(d) for _n, d in state_files])
+            if learned and (learned[0] or learned[1]):
+                res.warnings.append(f"Learned from the state reports: {learned[0]} drivers and {learned[1]} school routes (used automatically in later weeks).")
+        except Exception:
+            pass
         # copy the state report's agreed price onto the matching provider trip, so every claim uses it
         _price = {r["main_source"]: r["state_claim_price"] for r in res.rec.to_dict("records") if r.get("main_source") and pd.notna(r.get("state_claim_price"))}
         _src = res.main.src_file.astype(str) + "#" + res.main.src_sheet.astype(str) + "!" + res.main.src_row.astype(str)

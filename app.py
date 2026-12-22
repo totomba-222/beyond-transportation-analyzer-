@@ -160,7 +160,28 @@ st.title("Beyond Transportation | Financial & Operations Audit")
 st.caption("Professional financial and operations audit dashboard")
 ss = st.session_state; ss.setdefault("overrides", {}); ss.setdefault("colmap", {}); ss.setdefault("editable_map", {})
 with st.sidebar:
-    st.caption("Version 5")
+    st.caption("Version 8")
+    try:
+        import learned_store as _LS
+        _l = _LS.load()
+        with st.expander(f"Learned: {len(_l['drivers'])} drivers, {len(_l['schools'])} school routes"):
+            st.caption("Saved automatically from every state report you upload; used in later weeks to place trips when a state report is missing.")
+            _LS.load()
+            if _LS.status["enabled"]:
+                st.success(f"Automatic backup is ON - {_LS.status['last']}")
+            else:
+                st.warning("Automatic backup is OFF: add GITHUB_TOKEN and GITHUB_REPO in the app's Secrets (see the setup note).")
+            st.download_button("Backup learned data", json.dumps(_l, ensure_ascii=False), "learned_backup.json", "application/json")
+            _bk = st.file_uploader("Restore a backup (after the host wiped the files)", type=["json"], key="learned_restore")
+            if _bk is not None and st.button("Restore backup"):
+                try:
+                    _LS.restore(_bk.getvalue()); st.rerun()
+                except Exception as _e:
+                    st.error(f"Backup not valid: {_e}")
+            if st.button("Forget everything learned"):
+                _LS.clear(); st.rerun()
+    except Exception:
+        pass
     st.subheader("1) First / EverDriven reports")
     mfiles = st.file_uploader("Upload First or EverDriven reports", accept_multiple_files=True, key="m")
     st.subheader("2) State reports")
@@ -248,6 +269,11 @@ if n_un:
         if st.button("Apply assignments"):
             for k_, v_ in picks.items():
                 if v_ != opts[0]: ss["editable_map"][k_] = v_
+            try:
+                import learned_store as _LS2
+                _LS2.set_manual({k_: v_ for k_, v_ in picks.items() if v_ != opts[0]})     # remembered in every later week
+            except Exception:
+                pass
             st.rerun()
 _auto = main[main.state_source.str.startswith("trip route")]
 if len(_auto):

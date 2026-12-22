@@ -38,7 +38,10 @@ def or_hit(trip):
 
 def base_map_normalised(extra=None):
     m = {norm_name(k): v for k, v in LEARNED_DRIVER_STATE.items()}      # learned from earlier state reports
+    import learned_store as LS
+    m.update({norm_name(k): v for k, v in LS.drivers().items()})        # learned automatically from the state reports of earlier weeks
     m.update({norm_name(k): v for k, v in BASE_DRIVER_STATE.items()})    # original map wins on conflict
+    m.update({norm_name(k): v for k, v in LS.manual().items()})        # assignments the user made in the app, saved for every later week
     m.update({norm_name(k): v for k, v in (extra or {}).items()})   # user-edited rows win
     return m
 
@@ -59,10 +62,20 @@ def region_label(state, trip):
     return STATE_NAMES.get(state, state)
 
 
+def school_table():
+    """school -> {state: trips}: built-in knowledge plus what the app learned from every state report uploaded so far."""
+    import learned_store as LS
+    from school_routes import SCHOOL_STATE
+    t = {k: dict(v) for k, v in SCHOOL_STATE.items()}
+    for k, v in LS.schools().items():
+        for s, n in v.items():
+            t.setdefault(k, {}); t[k][s] = max(t[k].get(s, 0), n)
+    return t
+
+
 def _multi_state(trip):
     """True when the school is known to be served in more than one state (e.g. 'Phillips ACDY' is in OR and N.CA)."""
-    from school_routes import SCHOOL_STATE
-    return len(SCHOOL_STATE.get(_school_stem(norm_trip(trip)), {})) > 1
+    return len(school_table().get(_school_stem(norm_trip(trip)), {})) > 1
 
 
 def _school_stem(trip_key):
@@ -74,8 +87,7 @@ def _school_stem(trip_key):
 
 def school_route_hit(trip):
     """Return a state only for a route with exactly one trusted state."""
-    from school_routes import SCHOOL_STATE
-    states = SCHOOL_STATE.get(_school_stem(norm_trip(trip)), {})
+    states = school_table().get(_school_stem(norm_trip(trip)), {})
     return next(iter(states)) if len(states) == 1 else None
 
 
@@ -89,8 +101,7 @@ def _add_votes(votes, states, trip_keys):
 def route_votes(main_trusted, state_records=None):
     """school stem -> {state: trips}. Built-in table (from earlier weeks) + trusted trips of the current upload
     + trip names inside uploaded state reports."""
-    from school_routes import SCHOOL_STATE
-    votes = {k: dict(v) for k, v in SCHOOL_STATE.items()}
+    votes = school_table()
     _add_votes(votes, main_trusted.state, main_trusted.trip_key)
     if state_records is not None and len(state_records):
         sr = state_records[state_records.trip_key.ne("")]
