@@ -111,6 +111,7 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
     else:
         sheets, pdf_warn = list(_sheets_from_bytes(data, filename)), []
     recs, excl, ctrl, warns = [], [], [], list(pdf_warn)
+    row_adj = []                                  # money lines with no driver and no trip code (e.g. "Car Seat Reimbursements"): not trips, but part of the net total
     used_map, provider = {}, "UNKNOWN"
     ocr_used = any("OCR" in w for w in pdf_warn)
 
@@ -221,6 +222,13 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
                 excl.append({"src_file": filename, "src_sheet": sheet, "src_row": idx + 1,
                              "reason": "total row" if is_tot[idx] else ("subtotal / unlabeled numbers (no driver)" if any_money[idx] else "stray text, no driver")})
 
+        if role == "main" and "main_amount" in m and "trip_name" in m:
+            for idx in body.index[~has_driver & ~is_tot & any_money]:
+                amt, label = to_number(body.at[idx, m["main_amount"]]), str(body.at[idx, m["trip_name"]]).strip()
+                if pd.notna(amt) and label not in ("", "nan", "None") and abs(amt) > 0.0001:
+                    row_adj.append({"Date": body.at[idx, m["date"]] if "date" in m else "", "Type": "First financial adjustment", "Comments": label, "Amount": float(amt),
+                                    "Source": f"{filename}#{sheet}#row {idx + 1}"})
+                    warns.append(f"{filename} / {sheet}: line '{label}' ({amt:,.2f}) has no driver or trip code - kept as an adjustment, not a trip.")
         det = body[has_driver & ~is_tot].copy()
         _rk = m.get("main_amount") if role == "main" else m.get("revenue"); _pk = m.get("driver_pay") if role == "state" else None
         if _rk is not None and len(det) > 2:
@@ -336,6 +344,8 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
                 ).values,
             })
             records = records.loc[~adj_mask].reset_index(drop=True)
+    if row_adj:
+        adjustments = pd.concat([adjustments, pd.DataFrame(row_adj)], ignore_index=True)
     return ParsedReport(filename, sha, role, provider, records, pd.DataFrame(excl),
                         pd.DataFrame(ctrl), used_map, warns, [], adjustments)
 

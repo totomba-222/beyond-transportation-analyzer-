@@ -160,7 +160,7 @@ st.title("Beyond Transportation | Financial & Operations Audit")
 st.caption("Professional financial and operations audit dashboard")
 ss = st.session_state; ss.setdefault("overrides", {}); ss.setdefault("colmap", {}); ss.setdefault("editable_map", {})
 with st.sidebar:
-    st.caption("Version 9")
+    st.caption("Version 12")
     try:
         import learned_store as _LS
         _l = _LS.load()
@@ -256,6 +256,10 @@ if len(_azmi):
     st.sidebar.info(f"Azmi 10153960: {_a.miles:g} miles / ${_a.main_amount:,.2f} | {_a.src_file} row {_a.src_row}")
 has_state = bool(len(rec) and (rec.state_source != "").any())
 n_un = int(main.state.isin(["Unassigned", "NEEDS REVIEW"]).sum())
+_auto = main[main.state_source.astype(str).str.contains("verify", na=False)]
+if len(_auto):
+    with st.expander(f"{_auto.driver_disp.nunique()} drivers were placed automatically from their schools / other trips - quick check"):
+        show(_auto.groupby(["driver_disp", "state", "state_source"]).agg(Trips=("trip_name", "size"), Example=("trip_name", "first")).reset_index().rename(columns={"driver_disp": "Driver", "state": "State", "state_source": "Why"}))
 if n_un:
     sug = C.suggest_states(main, res.st)
     st.warning(f"{n_un:,} trips have no state yet. These drivers are not in any state report or in the saved driver map. "

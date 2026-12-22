@@ -109,7 +109,7 @@ def route_votes(main_trusted, state_records=None):
     return votes
 
 
-def infer_state(trip_keys, votes, min_trips=3, min_share=0.8):
+def infer_state(trip_keys, votes, min_trips=1, min_share=0.8):
     """Driver-level inference from the distinct schools on his routes. Returns (state, share, n) or None."""
     tot = {}
     for k in {_school_stem(t) for t in trip_keys}:
@@ -155,11 +155,11 @@ def classify(main: pd.DataFrame, state_records: pd.DataFrame, editable_map=None)
             if r:
                 df.loc[g.index, "state"] = r[0]
                 df.loc[g.index, "state_source"] = f"trip route (auto: {r[1]:.0%} of {r[2]} known trips on the same schools) - verify"
-    # same driver in this upload: if all of his classified trips (3 or more) are in ONE state, the rest follow
+    # same driver in this upload: if all of his classified trips (2 or more) are in ONE state, the rest follow
     for i_d, g in df.groupby("driver"):
         un = g.index[g.state == "Unassigned"]
         known = g.state[~g.state.isin(["Unassigned", "NEEDS REVIEW"])]
-        if len(un) and len(known) >= 3 and known.nunique() == 1:
+        if len(un) and len(known) >= 2 and known.nunique() == 1:
             df.loc[un, "state"] = known.iloc[0]
             df.loc[un, "state_source"] = f"same driver's other trips (auto: {len(known)} trips) - verify"
     # pass 3: region keywords for what is still unknown
