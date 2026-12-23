@@ -67,6 +67,12 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
             if p.needs_mapping:
                 res.needs_mapping.append((name, p.needs_mapping)); continue
             if role == "state" and hint is None:
+                # the file name has no state (e.g. 'ACK'): when at least 3 of its drivers are known and >=80% of them are in one state, use that state
+                guess = detect_state_by_content(p.records, editable_map)
+                if guess and p.records["driver"].nunique() >= 3:
+                    p = readers.read_report(data, name, role, overrides=(column_overrides or {}).get(name), state_hint=guess)
+                    res.warnings.append(f"{name}: state taken from its drivers = {guess} (the file name has no state) - verify.")
+                    out.append(p); continue
                 res.unresolved_state_files.append((name, detect_state_by_content(p.records, editable_map)))
                 res.warnings.append(f"{name}: state could not be detected from the file name - choose it manually (suggestion: {res.unresolved_state_files[-1][1]}). File NOT included until resolved.")
                 continue
@@ -105,6 +111,10 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
     if len(res.main):
         res.main = C.classify(res.main, res.st, editable_map)
         res.rec = R.reconcile_all(res.main, res.st, S)
+        # copy the state report's agreed price onto the matching provider trip, so every claim uses it
+        _price = {r["main_source"]: r["state_claim_price"] for r in res.rec.to_dict("records") if r.get("main_source") and pd.notna(r.get("state_claim_price"))}
+        _src = res.main.src_file.astype(str) + "#" + res.main.src_sheet.astype(str) + "!" + res.main.src_row.astype(str)
+        res.main["claim_price"] = _src.map(_price).astype(float)
         # remember what these state reports prove (driver -> state, school -> state) for the weeks when a report is missing
         try:
             import learned_store as LS
@@ -113,10 +123,6 @@ def process_uploads(main_files, state_files, settings=None, state_overrides=None
                 res.warnings.append(f"Learned from the state reports: {learned[0]} drivers and {learned[1]} school routes (used automatically in later weeks).")
         except Exception:
             pass
-        # copy the state report's agreed price onto the matching provider trip, so every claim uses it
-        _price = {r["main_source"]: r["state_claim_price"] for r in res.rec.to_dict("records") if r.get("main_source") and pd.notna(r.get("state_claim_price"))}
-        _src = res.main.src_file.astype(str) + "#" + res.main.src_sheet.astype(str) + "!" + res.main.src_row.astype(str)
-        res.main["claim_price"] = _src.map(_price).astype(float)
         _cost = res.rec.state_source.fillna("").ne("") & res.rec.driver_payment.notna() & res.rec.profit.isna()
         res.rec.loc[_cost, "profit"] = res.rec.loc[_cost, "state_revenue"].fillna(0) - res.rec.loc[_cost, "driver_payment"]
         res.rec["region"] = [C.region_label(s, t) for s, t in zip(res.rec.state, res.rec.trip_name)]

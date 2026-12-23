@@ -439,6 +439,17 @@ def first_rate_audit(main, rate=45.0, state="AK", err=None):
     is_c = (s_all.main_amount >= paid - 0.005) & ((s_all.main_amount % 1 - 0.5).abs() < 0.005)
     # the agreed price written in the state report (when it is uploaded) is the true price of that trip and wins over the .50 rule
     agreed = s_all["claim_price"] if "claim_price" in s_all.columns else pd.Series(np.nan, index=s_all.index)
+    # no state report for the trip: use the agreed price this exact payment always had in earlier state reports (learned automatically)
+    learned_price = pd.Series(np.nan, index=s_all.index)
+    try:
+        import learned_store as _LS
+        _pm = _LS.price_map(state)
+        learned_price = s_all.main_amount.round(2).map(_pm).astype(float)
+    except Exception:
+        pass
+    n_report, n_learned = int(agreed.notna().sum()), int((agreed.isna() & learned_price.notna()).sum())
+    agreed = agreed.where(agreed.notna(), learned_price)
+    n_est = int(len(s_all) - agreed.notna().sum())
     official = agreed.where(agreed.notna(), s_all.main_amount + delta).astype(float)
     short = (official - s_all.main_amount).round(2)
     is_c = (agreed.notna() & (short > 0.004)) | (agreed.isna() & is_c)
@@ -446,7 +457,8 @@ def first_rate_audit(main, rate=45.0, state="AK", err=None):
     g["official"], g["short"] = official[is_c], short[is_c]
     oth = s_all[(s_all.main_amount < rate - 0.005) & ~is_c & agreed.isna()]
     empty = pd.DataFrame()
-    other = {"Other trips below the rate (not claimed)": len(oth), "Their shortfall (not claimed)": (rate - oth.main_amount).sum() if len(oth) else 0.0,
+    other = {"Prices from the state report": n_report, "Prices learned from earlier state reports": n_learned, "Prices estimated (new, never seen)": int((agreed.isna() & is_c).sum()),
+             "Other trips below the rate (not claimed)": len(oth), "Their shortfall (not claimed)": (rate - oth.main_amount).sum() if len(oth) else 0.0,
              "Other prices (not claimed)": ", ".join(f"${p:,.2f} x{n}" for p, n in oth.main_amount.value_counts().sort_index().items())}
     if g.empty: return {"Trips below official rate": 0, "Total owed": 0.0, "Alaska trips in report": len(s_all), **other}, empty, empty, empty
     grp = g.groupby(["main_amount", "official"]).agg(Trips=("short", "size"), Owed=("short", "sum")).reset_index()

@@ -76,6 +76,19 @@ def _map_columns(cols, overrides=None):
         for canon, syns in SYN.items():
             if k in syns and canon not in m:
                 m[canon] = c
+    # a typo in a header ('REVENU', 'Drivr name') must not stop a report: fuzzy match what is still unmatched (long headers only)
+    import difflib
+    matched = {c for c in m.values()}
+    for c in cols:
+        k = _key(c)
+        if c in matched or len(k) < 5 or not k.isalpha():
+            continue
+        for canon, syns in SYN.items():
+            if canon in m:
+                continue
+            hit = difflib.get_close_matches(k, [s for s in syns if len(s) >= 5], n=1, cutoff=0.85)
+            if hit:
+                m[canon] = c; matched.add(c); break
     tm = [c for c in cols if _key(c) == "totalmiles"]
     if tm:
         m["miles"] = tm[0]          # TOTAL MILES (incl. return miles) wins over MILES
@@ -279,7 +292,7 @@ def read_report(data: bytes, filename: str, role: str = "main", overrides: dict 
         out["revenue"] = out["agreed_price"].where(out["agreed_price"].notna(), out["paid_revenue"]) if role == "state" else np.nan
         out["driver_pay"] = num("driver_pay").loc[det.index] if role == "state" else np.nan
         # per-trip agreed price with any header suffix, e.g. 'agreed price (Net 45)': used for the claim only, revenue is unchanged
-        _cp = next((c for c in cols if _key(c).startswith("agreedprice")), None)
+        _cp = next((c for c in cols if _key(c).startswith("agreedprice") or re.fullmatch(r"gross(?:price|revenue)?net\d+", _key(c))), None)
         out["claim_price"] = body[_cp].map(to_number).loc[det.index] if role == "state" and _cp else np.nan
         out["gross_pay"] = num("gross_pay").loc[det.index] if "gross_pay" in m else np.nan
         # Keep Spiff separate for management review. main_amount remains the net amount

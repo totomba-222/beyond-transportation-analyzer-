@@ -512,12 +512,19 @@ def consolidated_summary_tables(main, rec, book=None, rate=45.0, err=None):
             a = RB.annotate(m, book)
             policy_price = a.exp_revenue.sum(min_count=1) if a.exp_revenue.notna().any() else np.nan
         price_diff = net_pay - policy_price if pd.notna(net_pay) and pd.notna(policy_price) else np.nan
-        claim = max(policy_price - net_pay, 0.0) if pd.notna(net_pay) and pd.notna(policy_price) else np.nan
-        # Alaska: trips paid below the state report's agreed price are owed even when the revenue column equals the payment
-        if len(rr) and "state_claim_price" in rr.columns:
-            short = (rr.loc[rr.state == "AK", "state_claim_price"] - rr.loc[rr.state == "AK", "main_revenue"]).round(2)
-            if (short > 0).any():
-                claim = (0.0 if pd.isna(claim) else claim) + short[short > 0].sum()
+        def _claim_of(m_, rr_):
+            if not len(m_): return np.nan
+            pp = rr_.state_revenue.sum(min_count=1) if len(rr_) and rr_.state_revenue.notna().any() else np.nan
+            if pd.isna(pp):
+                a_ = RB.annotate(m_, book); pp = a_.exp_revenue.sum(min_count=1) if a_.exp_revenue.notna().any() else np.nan
+            npay = m_.main_amount.sum(min_count=1)
+            return max(pp - npay, 0.0) if pd.notna(npay) and pd.notna(pp) else np.nan
+        # Alaska: First's price differences vs the agreed price (state report, else learned from earlier reports, else estimated); other states: price book / state report
+        is_ak = (m.state == "AK") if len(m) else pd.Series([], dtype=bool)
+        claim = _claim_of(m[~is_ak] if len(m) else m, rr[rr.state != "AK"] if len(rr) else rr)
+        if len(m) and is_ak.any():
+            ak_total = SR.first_rate_audit(m[is_ak], rate, err=err)[0]["Total owed"]
+            claim = (0.0 if pd.isna(claim) else claim) + ak_total
         payments = rr.driver_payment.sum(min_count=1) if len(rr) else np.nan
         profit = rr.state_revenue.sum(min_count=1) - rr.driver_payment.sum(min_count=1) if len(rr) and rr.state_revenue.notna().any() else np.nan
         base = rr.state_revenue.sum(min_count=1) if len(rr) else np.nan

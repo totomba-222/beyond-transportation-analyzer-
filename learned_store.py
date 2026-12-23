@@ -91,7 +91,7 @@ def path():
 
 
 def _empty():
-    return {"drivers": {}, "manual": {}, "schools": {}, "seen": []}
+    return {"drivers": {}, "manual": {}, "schools": {}, "prices": {}, "seen": []}
 
 
 def load():
@@ -111,6 +111,11 @@ def load():
         except Exception:
             continue
         d["drivers"].update(x.get("drivers", {})); d["manual"].update(x.get("manual", {}))
+        for st_, pm in x.get("prices", {}).items():
+            for paid, ag in pm.items():
+                for a_, n in ag.items():
+                    cur = d["prices"].setdefault(st_, {}).setdefault(paid, {})
+                    cur[a_] = max(cur.get(a_, 0), n)
         for k, v in x.get("schools", {}).items():
             for s_, n in v.items():
                 d["schools"].setdefault(k, {}); d["schools"][k][s_] = max(d["schools"][k].get(s_, 0), n)
@@ -153,6 +158,17 @@ def restore(raw):
     return _save({**_empty(), **d})
 
 
+def price_map(state):
+    """First's habit of paying a fixed lower amount than the agreed price: paid -> agreed price, learned from state reports.
+    Only pairs whose agreed price was the same in 90% of the cases are returned."""
+    out = {}
+    for paid, ag in load()["prices"].get(state, {}).items():
+        tot = sum(ag.values()); top = max(ag, key=ag.get)
+        if tot >= 1 and ag[top] / tot >= 0.9:
+            out[round(float(paid), 2)] = float(top)
+    return out
+
+
 def schools():
     return load()["schools"]
 
@@ -169,7 +185,7 @@ def learn(main, state_records, state_hashes):
     import classification as C
     if not len(state_records) or not state_hashes:
         return None
-    sig = hashlib.sha1("|".join(sorted(state_hashes)).encode()).hexdigest()
+    sig = hashlib.sha1(("|".join(sorted(state_hashes)) + "|v13").encode()).hexdigest()
     d = json.loads(json.dumps(load()))
     if sig in d["seen"]:
         return None
@@ -185,6 +201,11 @@ def learn(main, state_records, state_hashes):
                 if s not in d["schools"].setdefault(k, {}):
                     new_s += 1
                 d["schools"][k][s] = d["schools"][k].get(s, 0) + 1
+    if "claim_price" in main.columns:                    # Alaska: what First paid vs the price agreed in the state report
+        ak = main[(main.state == "AK") & main.claim_price.notna() & main.main_amount.notna()]
+        for paid, ag in zip(ak.main_amount.round(2), ak.claim_price.round(2)):
+            cell = d["prices"].setdefault("AK", {}).setdefault(f"{paid:g}", {})
+            cell[f"{ag:g}"] = cell.get(f"{ag:g}", 0) + 1
     d["seen"] = (d["seen"] + [sig])[-200:]
     _save(d)
     return new_d, new_s
